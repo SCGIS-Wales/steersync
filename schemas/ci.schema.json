@@ -1,0 +1,339 @@
+{
+  "$defs": {
+    "DuplicatesConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "exact": {
+          "default": "gate",
+          "enum": [
+            "gate",
+            "advisory",
+            "off"
+          ],
+          "title": "Exact",
+          "type": "string"
+        },
+        "near_threshold": {
+          "default": 0.8,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Near Threshold",
+          "type": "number"
+        },
+        "overlap_threshold": {
+          "default": 0.5,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Overlap Threshold",
+          "type": "number"
+        },
+        "rule_min_words": {
+          "default": 8,
+          "minimum": 1,
+          "title": "Rule Min Words",
+          "type": "integer"
+        },
+        "short_text_ratio": {
+          "default": 0.9,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Short Text Ratio",
+          "type": "number"
+        },
+        "short_text_words": {
+          "default": 40,
+          "minimum": 1,
+          "title": "Short Text Words",
+          "type": "integer"
+        }
+      },
+      "title": "DuplicatesConfig",
+      "type": "object"
+    },
+    "HousekeepingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "close_after_days": {
+          "default": 30,
+          "minimum": 1,
+          "title": "Close After Days",
+          "type": "integer"
+        },
+        "close_superseded": {
+          "default": true,
+          "title": "Close Superseded",
+          "type": "boolean"
+        },
+        "stale_days": {
+          "default": 14,
+          "minimum": 1,
+          "title": "Stale Days",
+          "type": "integer"
+        }
+      },
+      "title": "HousekeepingConfig",
+      "type": "object"
+    },
+    "LimitsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_binary_ext": {
+          "default": [
+            ".png",
+            ".svg"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Binary Ext",
+          "type": "array"
+        },
+        "allow_executable": {
+          "default": [
+            "projects/**/skills/*/scripts/**",
+            "global/skills/*/scripts/**"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Executable",
+          "type": "array"
+        },
+        "max_file_bytes": {
+          "default": 262144,
+          "minimum": 1,
+          "title": "Max File Bytes",
+          "type": "integer"
+        },
+        "max_files_per_proposal": {
+          "default": 200,
+          "minimum": 1,
+          "title": "Max Files Per Proposal",
+          "type": "integer"
+        },
+        "max_markdown_chars": {
+          "default": 50000,
+          "minimum": 1,
+          "title": "Max Markdown Chars",
+          "type": "integer"
+        }
+      },
+      "title": "LimitsConfig",
+      "type": "object"
+    },
+    "QualityConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "always_max_lines": {
+          "default": 200,
+          "minimum": 1,
+          "title": "Always Max Lines",
+          "type": "integer"
+        },
+        "fail_below_grade": {
+          "default": "F",
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "F"
+          ],
+          "title": "Fail Below Grade",
+          "type": "string"
+        },
+        "hedge_phrases": {
+          "default": [
+            "try to",
+            "if possible",
+            "maybe",
+            "perhaps",
+            "consider",
+            "might",
+            "could",
+            "should probably",
+            "generally",
+            "as needed"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Hedge Phrases",
+          "type": "array"
+        },
+        "mode": {
+          "default": "advisory",
+          "enum": [
+            "advisory",
+            "gate"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "sentence_max_words": {
+          "default": 25,
+          "minimum": 1,
+          "title": "Sentence Max Words",
+          "type": "integer"
+        },
+        "weights": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "default": {
+            "examples": 5,
+            "language": 10,
+            "limits": 15,
+            "ownership": 5,
+            "purpose": 5,
+            "readability": 5,
+            "references": 10,
+            "schema": 20,
+            "scoping": 10,
+            "unique_exact": 10,
+            "uniqueness_near": 5
+          },
+          "title": "Weights",
+          "type": "object"
+        }
+      },
+      "title": "QualityConfig",
+      "type": "object"
+    },
+    "ReportingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "label_prefix": {
+          "default": "kiro-gate",
+          "maxLength": 50,
+          "minLength": 1,
+          "title": "Label Prefix",
+          "type": "string"
+        },
+        "max_findings_in_note": {
+          "default": 50,
+          "minimum": 1,
+          "title": "Max Findings In Note",
+          "type": "integer"
+        },
+        "note_marker": {
+          "default": "steersync-ci:report v1",
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Note Marker",
+          "type": "string"
+        }
+      },
+      "title": "ReportingConfig",
+      "type": "object"
+    },
+    "StalenessConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "require_up_to_date": {
+          "default": true,
+          "title": "Require Up To Date",
+          "type": "boolean"
+        }
+      },
+      "title": "StalenessConfig",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The validated contents of ``steersync-ci.yaml``.",
+  "properties": {
+    "duplicates": {
+      "$ref": "#/$defs/DuplicatesConfig",
+      "default": {
+        "exact": "gate",
+        "near_threshold": 0.8,
+        "overlap_threshold": 0.5,
+        "rule_min_words": 8,
+        "short_text_ratio": 0.9,
+        "short_text_words": 40
+      }
+    },
+    "housekeeping": {
+      "$ref": "#/$defs/HousekeepingConfig",
+      "default": {
+        "close_after_days": 30,
+        "close_superseded": true,
+        "stale_days": 14
+      }
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsConfig",
+      "default": {
+        "allow_binary_ext": [
+          ".png",
+          ".svg"
+        ],
+        "allow_executable": [
+          "projects/**/skills/*/scripts/**",
+          "global/skills/*/scripts/**"
+        ],
+        "max_file_bytes": 262144,
+        "max_files_per_proposal": 200,
+        "max_markdown_chars": 50000
+      }
+    },
+    "quality": {
+      "$ref": "#/$defs/QualityConfig",
+      "default": {
+        "always_max_lines": 200,
+        "fail_below_grade": "F",
+        "hedge_phrases": [
+          "try to",
+          "if possible",
+          "maybe",
+          "perhaps",
+          "consider",
+          "might",
+          "could",
+          "should probably",
+          "generally",
+          "as needed"
+        ],
+        "mode": "advisory",
+        "sentence_max_words": 25,
+        "weights": {
+          "examples": 5,
+          "language": 10,
+          "limits": 15,
+          "ownership": 5,
+          "purpose": 5,
+          "readability": 5,
+          "references": 10,
+          "schema": 20,
+          "scoping": 10,
+          "unique_exact": 10,
+          "uniqueness_near": 5
+        }
+      }
+    },
+    "reporting": {
+      "$ref": "#/$defs/ReportingConfig",
+      "default": {
+        "label_prefix": "kiro-gate",
+        "max_findings_in_note": 50,
+        "note_marker": "steersync-ci:report v1"
+      }
+    },
+    "staleness": {
+      "$ref": "#/$defs/StalenessConfig",
+      "default": {
+        "require_up_to_date": true
+      }
+    },
+    "version": {
+      "const": 1,
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "title": "steersync CI gate configuration",
+  "type": "object"
+}

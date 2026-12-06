@@ -60,6 +60,12 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def read_exact(path: Path) -> str:
+    """The file as UTF-8 text with its line endings kept (``read_text`` would turn CRLF
+    into LF, hiding exactly what ``file-eol`` fixes)."""
+    return path.read_bytes().decode("utf-8")
+
+
 def fix_text(
     text: str, fixers: Sequence[Fixer], ctx: FileContext, max_passes: int
 ) -> tuple[str, tuple[str, ...]]:
@@ -148,7 +154,7 @@ def plan_fixes(
         if not candidates:
             continue
         try:
-            original = target.path.read_text("utf-8")
+            original = read_exact(target.path)
         except (OSError, UnicodeDecodeError) as exc:
             skipped.append(f"{target.label}: cannot be read as UTF-8 ({exc})")
             continue
@@ -231,7 +237,7 @@ def apply_fixes(
     changed: list[str] = []
     for fix in fixes:
         target = paths[fix.path]
-        if sha256(target.read_text("utf-8")) != fix.original_sha256:
+        if sha256(read_exact(target)) != fix.original_sha256:
             changed.append(fix.path)
             continue
         _write_atomic(target, fix.fixed)

@@ -1533,6 +1533,7 @@ def run() -> None:
 main.add_command(fleet)
 # Registers `fleet push`, `fleet pull` and `fleet restore` on the group (no UI imports).
 import steersync.cli_fleet_actions  # noqa: E402
+from steersync.ci.cli import ci  # noqa: E402
 from steersync.cli_browse import search_command, show_command, why_command  # noqa: E402
 from steersync.cli_budget import budget as budget_command  # noqa: E402
 from steersync.cli_explain import explain  # noqa: E402
@@ -1544,6 +1545,7 @@ main.add_command(cli_completion.completion)
 main.add_command(explain)
 main.add_command(new)
 main.add_command(budget_command)
+main.add_command(ci)
 for _command in (import_command, export_command, search_command, show_command, why_command):
     main.add_command(_command)
 
