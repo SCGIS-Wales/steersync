@@ -17,6 +17,7 @@ from steersync.ci.cli_common import (
     text_summary,
     write_reports,
 )
+from steersync.ci.cli_housekeeping import housekeeping_command
 from steersync.ci.cli_main import catalogue_command, main_command, open_issue_command
 from steersync.ci.cli_report import report_command
 from steersync.ci.pipeline import MrContext, evaluate_mr, load_target_ci_config
@@ -106,5 +107,11 @@ def mr(
     sys.exit(result.summary.exit_code)
 
 
-for _command in (report_command, main_command, catalogue_command, open_issue_command):
+for _command in (
+    report_command,
+    main_command,
+    catalogue_command,
+    open_issue_command,
+    housekeeping_command,
+):
     ci.add_command(_command)

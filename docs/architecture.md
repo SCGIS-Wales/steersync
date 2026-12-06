@@ -35,6 +35,8 @@ ci/                  `steersync ci`: the CI gate for the central repository
   ├── cli_common.py  helpers the `ci` commands share: configuration, failures, reports
   ├── cli_report.py  `ci report`: the merge request note and labels
   ├── cli_main.py    `ci main`, `ci catalogue` and `ci open-issue`
+  ├── cli_housekeeping.py  `ci housekeeping`: the scheduled clean up of open proposals
+  ├── housekeeping.py      superseded, stale and active-again proposals (R14)
   ├── overlap.py     other open proposals of the same project that change the same files
   ├── catalogue.py   INDEX.json and INDEX.md of every Kiro file
   ├── cli.py         the `ci` group and `ci mr`, writing the reports

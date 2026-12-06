@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from steersync import gitlab
-from steersync.ci import gitio
+from steersync.ci import gitio, housekeeping
 from steersync.ci.branch import parse_proposal_branch
 from steersync.ci.ci_config import CI_CONFIG_FILE, CiConfig, DuplicatesConfig, load_ci_config
 from steersync.ci.dupes import (
@@ -25,6 +25,7 @@ from steersync.ci.dupes import (
     near_pairs,
     normalise,
 )
+from steersync.ci.housekeeping import HousekeepingContext, HousekeepingResult
 from steersync.ci.junk import (
     MARKDOWN_SUFFIXES,
     check_content,
@@ -658,3 +659,8 @@ def _tree_duplicates(
         for a, b, score in pairs
     )
     return findings, _best_near(pairs)
+
+
+def run_housekeeping(ctx: HousekeepingContext) -> HousekeepingResult:
+    """R14: close superseded proposals, warn idle ones and close those still idle."""
+    return housekeeping.run_housekeeping(ctx)

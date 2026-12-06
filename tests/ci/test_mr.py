@@ -23,6 +23,7 @@ from steersync.ci.kiro_limits import kiro_limit_findings
 from steersync.ci.lintgate import lint_changed, local_path
 from steersync.ci.model import EXIT_BEHIND, EXIT_DUPLICATE, EXIT_LINT, EXIT_SCOPE, Summary
 from steersync.ci.pipeline import MrContext, MrResult, evaluate_mr, run_mr
+from steersync.ci.report_json import summary_from_json
 from steersync.cli import main
 from steersync.config import Config, load_config
 from tests.ci.conftest import FileSpec, commit_files, git_bytes, git_text
@@ -388,7 +389,12 @@ def test_local_paths_of_central_files(gate: Gate) -> None:
     assert lint_changed(config, {"README.md": b"# x\n"}, {}).findings == ()
 
 
-def test_r16_fifty_files_over_a_large_tree_is_fast(gate: Gate) -> None:
+def test_r16_fifty_files_over_a_large_tree_is_fast(gate: Gate, tmp_path: Path) -> None:
+    """The whole ``mr:check`` job (the command, every report) for 50 files.
+
+    R16 allows two minutes for the pipeline on a warm cache; this leaves room for the
+    image, ``uvx`` and the clone.
+    """
     tree: dict[str, FileSpec] = {}
     for project in range(10):
         for doc in range(50):
@@ -405,12 +411,18 @@ def test_r16_fifty_files_over_a_large_tree_is_fast(gate: Gate) -> None:
             f"# Topic {doc}\n\nApply these rules to module {doc}: {words}.\n"
         )
     head = gate.propose(proposal, parent=target)
+    out = tmp_path / "reports"
+    args = ["--base", target, "--target-ref", "origin/main", "--source-branch", gate.branch]
+    args += ["--head", head, "--repo", str(gate.clone), "--out", str(out)]
     started = time.perf_counter()
-    summary = gate.run(head, base=target)
+    result = CliRunner().invoke(main, ["ci", "mr", *args], env=gate.env)
     elapsed = time.perf_counter() - started
     print(f"R16: 50 changed files over a {len(tree) + len(BASE_FILES)} file tree: {elapsed:.2f}s")
+    summary = summary_from_json((out / "summary.json").read_text(encoding="utf-8"))
     assert len(summary.changed) == 50
-    assert summary.exit_code == 0, _checks(summary)
+    assert result.exit_code == 0, _checks(summary)
+    for name in REPORT_FILES:
+        assert (out / name).is_file(), name
     assert elapsed < 30
 
 
