@@ -15,7 +15,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
-from steersync import gitops, hooks, registry
+from steersync import __version__, gitops, hooks, registry
 from steersync import setup as setup_steps
 from steersync.config import Config, default_config_text
 from steersync.paths import kiro_home
@@ -51,6 +51,7 @@ class SetupState(NamedTuple):
     hooks_dir: Path
     hook_present: bool
     hook_conflict: bool
+    pins: Mapping[str, str | None]  # the steersync versions Kiro starts (hooks.pinned_versions)
     repo: RepoState | None
 
 
@@ -84,6 +85,15 @@ def detect_repo(config: Config, root: Path, env: Mapping[str, str]) -> RepoState
     return RepoState(root, exclude, missing, hooks_dir, installed, note)
 
 
+def _setup_entry(config: Config) -> dict[str, object]:
+    """The ~/.kiro mcp.json entry with the configured token variable and timeouts."""
+    return hooks.setup_mcp_entry(
+        token_env=config.gitlab.token_env,
+        startup_timeout_ms=config.mcp.startup_timeout_ms,
+        request_timeout_ms=config.mcp.request_timeout_ms,
+    )
+
+
 def detect_setup_state(
     env: Mapping[str, str],
     *,
@@ -104,7 +114,7 @@ def detect_setup_state(
         mcp_present, problem = None, str(exc)
     if mcp_present is None and problem is None and mcp_path.is_file():
         try:
-            hooks.register_mcp_server(mcp_path, hooks.setup_mcp_entry(), dry_run=True)
+            hooks.register_mcp_server(mcp_path, _setup_entry(current), dry_run=True)
         except ValueError as exc:
             problem = str(exc)
     hooks_dir = home / "hooks"
@@ -126,6 +136,7 @@ def detect_setup_state(
         hooks_dir=hooks_dir,
         hook_present=hook_present,
         hook_conflict=not hook_present and (hooks_dir / hooks.KIRO_HOOK_FILE).exists(),
+        pins=hooks.pinned_versions(env),
         repo=detect_repo(current, root, env) if root is not None else None,
     )
 
@@ -191,7 +202,7 @@ def _machine_steps(state: SetupState, scope: Scope, mcp_command: str) -> list[St
     if state.mcp_problem is None:
 
         def register() -> StepResult:
-            reg = hooks.register_mcp_server(state.mcp_path, hooks.setup_mcp_entry())
+            reg = hooks.register_mcp_server(state.mcp_path, _setup_entry(state.current))
             return StepResult("mcp.register", True, f"added {reg.name!r} to {state.mcp_path}")
 
         steps.append(
@@ -207,8 +218,10 @@ def _machine_steps(state: SetupState, scope: Scope, mcp_command: str) -> list[St
                 paths=(state.mcp_path,),
             )
         )
+        steps.extend(_mcp_pin_steps(state))
     if not state.hook_conflict:
         target = state.hooks_dir / hooks.KIRO_HOOK_FILE
+        stale = _stale(state.pins.get("hook"))
 
         def write_hook() -> StepResult:
             hooks.write_kiro_hook(state.hooks_dir)
@@ -218,15 +231,67 @@ def _machine_steps(state: SetupState, scope: Scope, mcp_command: str) -> list[St
             _step(
                 "hook.session",
                 "Pull when a Kiro session starts",
-                detail="global SessionStart hook",
+                detail=f"moves steersync {stale} to {__version__}"
+                if stale
+                else "global SessionStart hook",
                 target=target,
                 risk="safe",
                 default=True,
-                done=state.hook_present,
+                done=state.hook_present and stale is None,
                 apply=write_hook,
                 paths=(target,),
             )
         )
+    return steps
+
+
+def _stale(pin: str | None) -> str | None:
+    """``pin`` when Kiro would start that steersync instead of the installed one."""
+    return pin if pin is not None and pin != __version__ else None
+
+
+def _mcp_pin_steps(state: SetupState) -> list[Step]:
+    """Move a stale pin of the registered server, then download the pinned server once."""
+    stale = _stale(state.pins.get("mcp"))
+    name = state.mcp_present
+    steps: list[Step] = []
+    if stale is not None and name is not None:
+
+        def repin() -> StepResult:
+            hooks.repin_mcp_server(state.mcp_path, name)
+            return StepResult("mcp.pin", True, f"{name!r} in {state.mcp_path} runs {__version__}")
+
+        steps.append(
+            _step(
+                "mcp.pin",
+                "Start the installed steersync from Kiro",
+                detail=f"moves steersync {stale} to {__version__}; other servers stay unchanged",
+                target=state.mcp_path,
+                risk="review",
+                default=True,
+                done=False,
+                apply=repin,
+                paths=(state.mcp_path,),
+            )
+        )
+    timeout = state.current.mcp.warm_timeout_seconds
+
+    def warm() -> StepResult:
+        return StepResult("mcp.warm", True, hooks.warm_mcp_server(timeout))
+
+    steps.append(
+        _step(
+            "mcp.warm",
+            "Download the pinned MCP server once",
+            detail="so Kiro's first start does not wait for the download",
+            target=hooks.UVX_BINARY,
+            risk="safe",
+            default=True,
+            # Pending only while the registration or its pin is about to change.
+            done=name is not None and stale is None,
+            apply=warm,
+        )
+    )
     return steps
 
 
@@ -332,7 +397,12 @@ def _project_steps(
         return StepResult("kiro.hook", True, f"{action} {hook_file}")
 
     def register() -> StepResult:
-        entry = hooks.mcp_server_entry(command=mcp_command, token_env=config.gitlab.token_env)
+        entry = hooks.mcp_server_entry(
+            command=mcp_command,
+            token_env=config.gitlab.token_env,
+            startup_timeout_ms=config.mcp.startup_timeout_ms,
+            request_timeout_ms=config.mcp.request_timeout_ms,
+        )
         reg = hooks.register_mcp_server(mcp_file, entry)
         return StepResult("kiro.mcp", True, f"{reg.action} {reg.name!r} in {mcp_file}")
 

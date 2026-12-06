@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from steersync import gitlab, gitops, mcp_tools, sync
+from steersync import budget, gitlab, gitops, mcp_tools, sync
 from steersync.cli import main
 from steersync.config import Config, load_config
 from steersync.errors import GitError, GitLabError, SteersyncError
@@ -441,16 +441,17 @@ def test_pull_best_effort_bounds_git_time(
     runner_project: tuple[CliRunner, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner, _ = runner_project
-    seen: list[int] = []
+    seen: list[float] = []
     original = sync.pull
 
     def spy(config: Config, **kwargs: object) -> object:
-        seen.append(config.git.timeout_seconds)
+        seen.append(budget.worst_case_seconds(config))
         return original(config, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(sync, "pull", spy)
     assert runner.invoke(main, ["pull", "--best-effort"]).exit_code == 0
-    assert seen == [60]
+    assert len(seen) == 1
+    assert seen[0] <= 60  # hook.timeout_seconds
 
 
 # --- prompts and AGENTS.md ----------------------------------------------------------

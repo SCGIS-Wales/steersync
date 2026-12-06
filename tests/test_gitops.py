@@ -1,6 +1,7 @@
 import base64
 import getpass
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from steersync import gitops
 from steersync.config import Config, load_config
 from steersync.errors import GitError
 from steersync.logging_utils import redact
-from tests.conftest import PROJECT_REMOTE, PROJECT_SLUG, CentralCommit, git
+from tests.conftest import PROJECT_REMOTE, PROJECT_SLUG, CentralCommit, git, posix_only
 
 
 @pytest.mark.parametrize(
@@ -603,3 +604,120 @@ def test_streaming_passes_stdin_and_reads_stdout(config: Config, env: dict[str, 
     )
     assert result.stdout.strip() == "ce013625030ba8dba906f756967f9e9ca394464a"
     assert seen == []
+
+
+# --- ending running git -----------------------------------------------------------------
+
+
+def _sleeping_git(tmp_path: Path, env: dict[str, str]) -> Config:
+    """A configuration whose git binary is a shell script that waits a minute."""
+    script = tmp_path / "slow-git"
+    script.write_text("#!/bin/sh\nsleep 60\n", encoding="utf-8")
+    script.chmod(0o755)
+    path = tmp_path / "slow.yaml"
+    path.write_text(f"git:\n  binary: {script}\n", encoding="utf-8")
+    return load_config(env=env, explicit=path)
+
+
+def _run_in_thread(
+    config: Config, env: dict[str, str], stop: threading.Event | None = None
+) -> tuple[threading.Thread, list[BaseException]]:
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            if stop is None:
+                gitops.run_git(config, ["status"], env=env)
+            else:
+                with gitops.stoppable(stop):
+                    gitops.run_git(config, ["status"], env=env)
+        except GitError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, errors
+
+
+def _wait_for_running(count: int) -> None:
+    deadline = time.monotonic() + 10
+    while len(gitops._RUNNING) < count:
+        assert time.monotonic() < deadline, "git never started"
+        time.sleep(0.01)
+
+
+@posix_only
+def test_terminate_running_ends_the_process_group(tmp_path: Path, env: dict[str, str]) -> None:
+    config = _sleeping_git(tmp_path, env)
+    thread, errors = _run_in_thread(config, env)
+    _wait_for_running(1)
+    assert gitops.terminate_running() == 1
+    thread.join(5)
+    assert not thread.is_alive()
+    assert len(errors) == 1
+    assert gitops._RUNNING == {}
+    assert gitops.terminate_running() == 0
+
+
+@posix_only
+def test_a_stopped_call_ends_only_its_own_git(tmp_path: Path, env: dict[str, str]) -> None:
+    config = _sleeping_git(tmp_path, env)
+    stop = threading.Event()
+    mine, my_errors = _run_in_thread(config, env, stop)
+    other, other_errors = _run_in_thread(config, env)
+    _wait_for_running(2)
+    assert gitops.terminate_running(stop) == 1
+    mine.join(5)
+    assert not mine.is_alive()
+    assert "was stopped" in str(my_errors[0])
+    assert other.is_alive()
+    assert gitops.terminate_running() == 1
+    other.join(5)
+    assert other_errors
+
+
+def test_a_stopped_call_starts_no_git(config: Config, env: dict[str, str], tmp_path: Path) -> None:
+    stop = threading.Event()
+    stop.set()
+    with gitops.stoppable(stop), pytest.raises(GitError, match="git status was stopped"):
+        gitops.run_git(config, ["status"], cwd=tmp_path, env=env)
+    # outside the stoppable block git runs again
+    assert gitops.run_git(config, ["--version"], env=env).returncode == 0
+
+
+def test_a_pool_thread_carries_the_stop(config: Config, env: dict[str, str]) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    stop = threading.Event()
+    stop.set()
+
+    def version() -> str:
+        return gitops.git_version(config, env=env)
+
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(version).result().startswith("git version")
+        with gitops.stoppable(stop):
+            carried = gitops.carrying_stop(version)
+        with pytest.raises(GitError, match="was stopped"):
+            pool.submit(carried).result()
+
+
+def test_a_stopped_call_skips_the_backoff(
+    config: Config, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    calls: list[int] = []
+    stop = threading.Event()
+
+    def flaky(*args: object, **kwargs: object) -> None:
+        calls.append(1)
+        stop.set()  # the call is cancelled while the first attempt runs
+        raise subprocess.TimeoutExpired(cmd="git", timeout=1)
+
+    monkeypatch.setattr(gitops, "_execute", flaky)
+    started = time.monotonic()
+    with gitops.stoppable(stop), pytest.raises(GitError, match="timed out"):
+        gitops.run_git(config, ["fetch"], env=env, retries=3)
+    assert calls == [1]
+    assert time.monotonic() - started < 5

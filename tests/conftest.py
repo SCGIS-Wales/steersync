@@ -47,6 +47,8 @@ def _no_local_kiro_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests independent of a kiro-cli installed on the developer's machine."""
     monkeypatch.setattr("steersync.kiro_version.CLI_BINARY", "kiro-cli-not-installed-in-tests")
     monkeypatch.setenv("STEERSYNC_NO_KIRO_CHECK", "1")
+    # setup's mcp.warm step would download steersync through uvx: no network in tests.
+    monkeypatch.setattr("steersync.hooks.UVX_BINARY", "uvx-not-installed-in-tests")
 
 
 def lock_file(project: Path) -> Path:

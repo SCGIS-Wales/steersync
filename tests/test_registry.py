@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,15 @@ def test_concurrent_upserts_from_two_processes_keep_every_entry(tmp_path: Path) 
     ]
     assert [p.wait(timeout=120) for p in procs] == [0, 0]
     assert len(registry.load(path).entries) == 50
+
+
+def test_registry_survives_concurrent_writers(tmp_path: Path, env: dict[str, str]) -> None:
+    """Writing MCP tools for different repositories register them from parallel threads."""
+    path = tmp_path / "workspaces.json"
+    repos = [make_repo(tmp_path / f"r{n}", env) for n in range(8)]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda repo: registry.upsert(path, [repo], "command"), repos))
+    assert len(registry.load(path).entries) == 8
 
 
 def test_register_never_raises(tmp_path: Path) -> None:

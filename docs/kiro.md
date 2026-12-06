@@ -133,6 +133,61 @@ Every tool accepts a `collections` list. Kiro does not pass the shell's `PATH`,
 forwards them explicitly through `env`; use `steersync init --mcp-command /abs/path/uvx`
 if `uvx` is not on Kiro's path.
 
+**When something fails.** The server keeps the session usable whatever a tool meets:
+
+- Every failure is an error result. steersync and file errors carry their message. Anything
+  else is named (`unexpected ValueError: ...`) and its traceback goes to the server log on
+  standard error, never to standard output, which carries only protocol messages.
+- Every tool finishes or fails inside `mcp.tool_budget_seconds` (150). git and GitLab
+  retries go first, then timeouts are lowered, until the slowest possible push fits. A tool
+  still running 10 seconds after its budget ends with
+  `steersync did not finish within 150 s; run diff_kiro_config to see what was applied`.
+  The budget plus those 10 seconds must stay inside `mcp.request_timeout_ms` (180,000), so
+  Kiro always receives the error instead of giving up on the call. `doctor_kiro_config`
+  probes the central repository for at most `git.probe_timeout_seconds` (15), well inside
+  the budget.
+- A call that runs out of time, or that Kiro cancels, ends its git process group, ssh
+  included, and starts no further git.
+- Writing tools (`pull_kiro_config`, `push_kiro_config`, `raise_merge_request`,
+  `apply_plan`, `apply_fixes`) for the same repository run one after another. A fleet plan
+  waits for other fleet plans. Read only tools never wait.
+- When Kiro closes the server, by closing its input or with SIGTERM, every git process the
+  server started ends with it.
+
+The entry's `timeout` and `requestTimeout` come from `mcp.startup_timeout_ms` and
+`mcp.request_timeout_ms`:
+
+```yaml
+mcp:
+  startup_timeout_ms: 60000     # "timeout" in the mcp.json entry
+  request_timeout_ms: 180000    # "requestTimeout" in the mcp.json entry
+  tool_budget_seconds: 150      # each tool finishes or fails inside this
+  warm_timeout_seconds: 300     # setup step mcp.warm
+```
+
+The hooks use the same fitting: a push or pull started by the pre-push hook or the session
+hook takes at most `hook.timeout_seconds` (60).
+
+**Which steersync Kiro starts.** The session hook and the MCP entry pin the version that
+wrote them. `steersync doctor` and the `doctor_kiro_config` tool show the installed version
+and both pins, and say so when they differ:
+
+```text
+Kiro starts steersync 0.9.0 but 0.12.0 is installed: run steersync setup --yes
+```
+
+`steersync setup --yes` then moves both pins (step `mcp.pin` and `hook.session`) and keeps
+every other server unchanged. After registering or moving the pin, setup runs the pinned
+`uvx` command once with `--version` (step `mcp.warm`), so the first Kiro start does not spend
+its 60 second start window downloading steersync. A failed download is a note, not a failed
+step. `--no-mcp` skips it.
+
+`steersync doctor --check-update` asks the package index (`update.index_url`, at most
+`update.timeout_seconds`, 3) for the newest release and prints one line, such as
+`0.11.0 installed, 0.12.0 available: uv tool upgrade steersync`. Without the flag doctor
+makes no such request. A failed request is one note line and does not change the exit
+code.
+
 **Custom agents.** On Kiro CLI V3 custom agents inherit steering, skills and `AGENTS.md` by
 default, so list only the always on steering files in `resources` and reference skills with
 `skill://.kiro/skills/*/SKILL.md`. A `file://.kiro/steering/**/*.md` glob loads every document

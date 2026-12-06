@@ -1,10 +1,12 @@
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
-from steersync import __version__
+from steersync import __version__, hooks, mcp_tools
 from steersync.cli import main
 from steersync.config import Config
 from tests.conftest import PROJECT_SLUG, CentralCommit, central_project, git
@@ -471,3 +473,104 @@ def test_bound_keeps_errors_first() -> None:
     assert err.startswith("e" * 10)
     assert out.startswith("o")
     assert len(out) + len(err) <= 200
+
+
+# --- doctor: the versions Kiro starts and the newest release ------------------------------
+
+
+def _pin_mcp(env: dict[str, str], version: str) -> None:
+    settings = Path(env["HOME"]) / ".kiro" / "settings"
+    settings.mkdir(parents=True)
+    entry = hooks.setup_mcp_entry()
+    args = [a.replace(__version__, version) for a in entry["args"]]  # type: ignore[attr-defined]
+    data = {"mcpServers": {"steersync": {**entry, "args": args}}}
+    (settings / "mcp.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_pin_mismatch_is_reported(runner: CliRunner, in_project: Path, env: dict[str, str]) -> None:
+    del in_project
+    _pin_mcp(env, "0.9.0")
+    assert hooks.pinned_versions(env)["mcp"] == "0.9.0"
+    report = mcp_tools.doctor(None)
+    assert report.installed == __version__
+    assert report.pins == {"hook": None, "mcp": "0.9.0"}
+    assert "run steersync setup --yes" in (report.pin_problem or "")
+    result = runner.invoke(main, ["doctor"])
+    assert result.exit_code == 0
+    assert f"steersync: {__version__}" in result.stdout
+    assert "kiro starts: session hook (not pinned), mcp server 0.9.0" in result.stdout
+    assert f"Kiro starts steersync 0.9.0 but {__version__} is installed" in result.stderr
+
+
+def test_matching_pins_are_not_a_problem(
+    runner: CliRunner, in_project: Path, env: dict[str, str]
+) -> None:
+    del in_project
+    _pin_mcp(env, __version__)
+    assert mcp_tools.doctor(None).pin_problem is None
+    assert "Kiro starts steersync" not in runner.invoke(main, ["doctor"]).stderr
+
+
+def test_check_update_is_opt_in(
+    runner: CliRunner, in_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del in_project
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: pytest.fail("network used"))
+    assert runner.invoke(main, ["doctor"]).exit_code in {0, 5}
+
+
+class _Index:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self) -> _Index:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def read(self, limit: int) -> bytes:
+        return self.body[:limit]
+
+
+@pytest.mark.parametrize(
+    ("answer", "line"),
+    [
+        ({"info": {"version": "99.0.0"}}, f"{__version__} installed, 99.0.0 available"),
+        ({"info": {"version": __version__}}, f"{__version__} is the newest release"),
+        ({"info": {}}, "update check failed"),
+    ],
+)
+def test_check_update(
+    runner: CliRunner,
+    in_project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: dict[str, object],
+    line: str,
+) -> None:
+    del in_project
+    asked: list[tuple[str, float]] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> _Index:
+        asked.append((request.full_url, timeout))
+        return _Index(json.dumps(answer).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    result = runner.invoke(main, ["doctor", "--check-update"])
+    assert result.exit_code == 0
+    assert line in result.stdout
+    assert asked == [("https://pypi.org/pypi/steersync/json", 3.0)]
+
+
+def test_a_failed_update_check_is_one_note(
+    runner: CliRunner, in_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del in_project
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr("urllib.request.urlopen", offline)
+    result = runner.invoke(main, ["doctor", "--check-update"])
+    assert result.exit_code == 0
+    assert "update check failed: <urlopen error no route to host>" in result.stdout

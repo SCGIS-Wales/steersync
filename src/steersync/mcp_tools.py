@@ -14,7 +14,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from steersync import gitlab, gitops, kiro_version, registry, sync, transport
+from steersync import (
+    __version__,
+    budget,
+    gitlab,
+    gitops,
+    hooks,
+    kiro_version,
+    registry,
+    sync,
+    transport,
+)
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.lint import lint_paths, lint_workspace, merge_reports
@@ -183,16 +193,35 @@ class DoctorReport(_Report):
         description="Per collection workspace and global directories"
     )
     kiro: KiroReport
+    installed: str = Field(description="The steersync version answering this call")
+    pins: dict[str, str | None] = Field(
+        description="steersync versions Kiro starts: the session hook and the MCP server entry"
+    )
+    pin_problem: str | None = Field(
+        description="Set when Kiro starts another steersync than the one installed"
+    )
 
 
 def load(cwd: str | None) -> tuple[Config, Path | None]:
-    """Configuration and workspace root for ``cwd`` (default: the server's directory)."""
+    """Configuration and workspace root for ``cwd`` (default: the server's directory).
+
+    git and GitLab retries and timeouts are fitted into ``mcp.tool_budget_seconds``, so a
+    tool fails with a clear error before Kiro's request timeout cuts it off.
+    """
     start = Path(cwd).expanduser() if cwd else Path.cwd()
     bootstrap = load_config(workspace_root=None)
     root = gitops.repo_toplevel(bootstrap, start, env=gitops.git_environment(os.environ))
     config = load_config(workspace_root=root)
     registry.register(os.environ, root, "command")
-    return config, root
+    return budget.fit(config, config.mcp.tool_budget_seconds), root
+
+
+def repository_key(cwd: str | None) -> str:
+    """The key that serialises writing tool calls: the resolved project directory."""
+    try:
+        return str((Path(cwd).expanduser() if cwd else Path.cwd()).resolve())
+    except OSError:  # the directory is gone; the call itself reports that
+        return cwd or "."
 
 
 def _listener(progress: Progress | None, config: Config, action: sync.Action) -> OnTick | None:
@@ -404,6 +433,7 @@ def doctor(cwd: str | None = None) -> DoctorReport:
         if (glob := global_collection_dir(collection, env)) is not None:
             entry["global"] = str(glob)
         directories[name] = entry
+    pins = hooks.pinned_versions(env)
     return DoctorReport(
         git=gitops.git_version(config),
         config=str(config.source_file or "packaged defaults"),
@@ -415,6 +445,9 @@ def doctor(cwd: str | None = None) -> DoctorReport:
         project=gitops.project_slug(origin) if origin else None,
         directories=directories,
         kiro=_kiro(config, root),
+        installed=__version__,
+        pins=pins,
+        pin_problem=hooks.pin_problem(pins),
     )
 
 

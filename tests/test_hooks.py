@@ -142,3 +142,14 @@ def test_session_start_hook_command_parses(
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     assert result.stdout == ""
+
+
+def test_rendered_entry_uses_the_configured_timeouts() -> None:
+    entry = hooks.mcp_server_entry(startup_timeout_ms=90000, request_timeout_ms=240000)
+    assert entry["timeout"] == 90000
+    assert entry["requestTimeout"] == 240000
+    default = hooks.setup_mcp_entry()
+    assert default["timeout"] == 60000
+    assert default["requestTimeout"] == 180000
+    rendered = json.loads(hooks.render_mcp_config(request_timeout_ms=200000))
+    assert rendered["mcpServers"]["steersync"]["requestTimeout"] == 200000

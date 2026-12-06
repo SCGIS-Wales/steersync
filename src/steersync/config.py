@@ -10,11 +10,18 @@ import re
 from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from steersync.errors import ConfigError
 from steersync.progress import Phase
@@ -719,6 +726,51 @@ class HookConfig(_Strict):
     max_output_chars: int = Field(default=3000, ge=200, le=100_000)
 
 
+# Seconds between the end of a tool's budget and the moment the MCP server gives up on it:
+# time for the cut off work to stop and the error to reach Kiro inside its request timeout.
+MCP_GRACE_SECONDS = 10
+
+
+class McpConfig(_Strict):
+    """The MCP server and its entry in Kiro's mcp.json."""
+
+    # "timeout" in the rendered mcp.json entry: how long Kiro waits for the server to start.
+    startup_timeout_ms: int = Field(default=60_000, ge=1_000, le=600_000)
+    # "requestTimeout" in the rendered entry: how long Kiro waits for one tool call.
+    request_timeout_ms: int = Field(default=180_000, ge=20_000, le=3_600_000)
+    # Each tool finishes or fails inside this many seconds; git and GitLab retries and
+    # timeouts are lowered to fit.
+    tool_budget_seconds: int = Field(default=150, ge=10, le=3_000)
+    # How long setup waits while uvx downloads the pinned server once (step mcp.warm).
+    warm_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
+
+    @model_validator(mode="after")
+    def _budget_below_request_timeout(self) -> Self:
+        if (self.tool_budget_seconds + MCP_GRACE_SECONDS) * 1000 > self.request_timeout_ms:
+            msg = (
+                f"mcp.tool_budget_seconds ({self.tool_budget_seconds}) plus "
+                f"{MCP_GRACE_SECONDS} s must stay inside mcp.request_timeout_ms "
+                f"({self.request_timeout_ms}), or Kiro gives up before steersync reports"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class UpdateConfig(_Strict):
+    """`steersync doctor --check-update`: the only request made to the package index."""
+
+    index_url: str = Field(default="https://pypi.org/pypi/steersync/json", min_length=9)
+    timeout_seconds: float = Field(default=3.0, gt=0, le=60)
+
+    @field_validator("index_url")
+    @classmethod
+    def _https_only(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            msg = "update.index_url must be an https:// URL"
+            raise ValueError(msg)
+        return value
+
+
 class LoggingConfig(_Strict):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     format: Literal["text", "json"] = "text"
@@ -741,6 +793,8 @@ class Config(_Strict):
     ui: UiConfig = UiConfig()
     setup: SetupConfig = SetupConfig()
     hook: HookConfig = HookConfig()
+    mcp: McpConfig = McpConfig()
+    update: UpdateConfig = UpdateConfig()
     logging: LoggingConfig = LoggingConfig()
     source_file: Path | None = None
 
