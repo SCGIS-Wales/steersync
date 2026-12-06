@@ -5,6 +5,12 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-06
+
+### Changed
+
+- ci: docs only pull requests run lint alone and merge automatically (#61)
+
 ## [0.12.2] - 2026-12-06
 
 ### Changed
