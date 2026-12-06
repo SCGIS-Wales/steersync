@@ -7,6 +7,14 @@ Keep a Changelog and the project uses semantic versioning.
 
 ### Changed (breaking)
 
+- `steersync fleet` on a terminal opens a full screen application: one screen with the
+  table, a detail pane that follows the cursor, a progress line and the key bar. Select rows
+  with `space` or `a`, press `p` to push or `l` to pull; there is no confirmation. `o`
+  overwrites local edits after a backup and is the only question. The menu and checkbox loop
+  is gone.
+- The plain fleet table has the columns `# Repository Project State Push Pull Proposal`,
+  shows each state as a glyph and a word, and lists errors under the table.
+- Requires rich 14.2 or later and the new dependency Textual 8.2.
 - `steersync status` is a summary. It shows the central repository, the state of the
   repository, one line per collection with changes (to push, to pull, changed on both
   sides), the number of open proposals, the lint counts and the next step. Files, proposal
@@ -19,6 +27,13 @@ Keep a Changelog and the project uses semantic versioning.
 
 ### Added
 
+- `steersync fleet --plain`, and `ui.mode` and `ui.theme` take effect: the table is printed
+  instead of the application without a terminal, with `TERM=dumb`, or with `CI` or
+  `STEERSYNC_PLAIN` set.
+- Live progress per repository in the fleet application, and a total bar. Ctrl C or `q` ends
+  the running git process group and skips the rest.
+- `fleet status --json` gains `merge_request_iid`; with a GitLab token, proposed rows show
+  their merge request number.
 - `steersync fleet status --json` gives each repository a `proposals` list: every open
   proposal branch of its project on the central repository.
 - `git.https_token_auth` (off by default): git over HTTPS authenticates with the token in
