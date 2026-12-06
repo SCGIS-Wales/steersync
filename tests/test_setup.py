@@ -1,13 +1,14 @@
 """steersync setup: checks, careful mcp.json registration, and the guided command."""
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 from click.testing import CliRunner
 
-from steersync import hooks
+from steersync import __version__, hooks
 from steersync import setup as steps
 from steersync.cli import main
 from steersync.config import load_config
@@ -293,6 +294,7 @@ def test_setup_interactive_end_to_end(
         "folder:notes",
         "folder:plan",
         "mcp.register",
+        "mcp.warm",
         "hook.session",
         "repo.exclude",
         "repo.hook",
@@ -428,9 +430,109 @@ def test_setup_plan_for_fresh_partly_and_fully_configured_machines(
     )
     partly = steps()
     assert partly["mcp.register"] is False
+    assert partly["mcp.warm"] is False  # the download follows the registration
     # Extra .kiro folders are off by default, so they stay offered until chosen.
-    rest = {k: v for k, v in partly.items() if k != "mcp.register" and not k.startswith("folder")}
+    rest = {k: v for k, v in partly.items() if not k.startswith(("mcp.", "folder"))}
     assert all(rest.values())
     assert CliRunner().invoke(main, ["setup", "--yes", "--only", "mcp"]).exit_code == 0
     full = steps()
     assert all(done for step_id, done in full.items() if not step_id.startswith("folder"))
+
+
+# --- the versions Kiro starts --------------------------------------------------------------
+
+
+def _stale_machine(env: dict[str, str], version: str = "0.9.0") -> Path:
+    """~/.kiro as an older steersync setup left it: both pins on ``version``."""
+    settings = kiro_dir(env) / "settings"
+    settings.mkdir(parents=True)
+    entry = hooks.setup_mcp_entry()
+    args = [a.replace(__version__, version) for a in entry["args"]]  # type: ignore[attr-defined]
+    data = {"mcpServers": {"other": {"command": "node"}, "steersync": {**entry, "args": args}}}
+    (settings / "mcp.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+    hooks_dir = kiro_dir(env) / "hooks"
+    command = hooks.SESSION_PULL_COMMAND.replace(__version__, version)
+    hooks.write_kiro_hook(hooks_dir, command=command)
+    return settings / "mcp.json"
+
+
+def test_pinned_versions(env: dict[str, str]) -> None:
+    assert hooks.pinned_versions(env) == {"hook": None, "mcp": None}
+    _stale_machine(env)
+    assert hooks.pinned_versions(env) == {"hook": "0.9.0", "mcp": "0.9.0"}
+    assert hooks.pin_problem({"hook": "0.9.0", "mcp": None}, "0.12.0") == (
+        "Kiro starts steersync 0.9.0 but 0.12.0 is installed: run steersync setup --yes"
+    )
+    assert hooks.pin_problem({"hook": "0.12.0", "mcp": None}, "0.12.0") is None
+
+
+def test_unpinned_or_unreadable_entries_have_no_pin(env: dict[str, str]) -> None:
+    settings = kiro_dir(env) / "settings"
+    settings.mkdir(parents=True)
+    (settings / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"steersync": {"command": "steersync", "args": ["mcp"]}}}),
+        encoding="utf-8",
+    )
+    hooks_dir = kiro_dir(env) / "hooks"
+    hooks_dir.mkdir()
+    (hooks_dir / hooks.KIRO_HOOK_FILE).write_text("{not json", encoding="utf-8")
+    assert hooks.pinned_versions(env) == {"hook": None, "mcp": None}
+
+
+def test_setup_moves_stale_pins(
+    realistic_project: Path, env: dict[str, str], tmp_path: Path
+) -> None:
+    del realistic_project
+    mcp = _stale_machine(env)
+    base = ["setup", "--remote", str(bare(tmp_path, env, "kiro-config", "main")), "--no-project"]
+    planned = CliRunner().invoke(main, [*base, "--plan", "--json"])
+    steps_by_id = {s["id"]: s for s in json.loads(planned.stdout)["steps"]}
+    assert steps_by_id["mcp.pin"]["done"] is False
+    assert "0.9.0" in steps_by_id["mcp.pin"]["detail"]
+    assert steps_by_id["hook.session"]["done"] is False
+    assert steps_by_id["mcp.warm"]["done"] is False
+    result = CliRunner().invoke(main, [*base, "--yes"])
+    assert result.exit_code == 0, result.output
+    assert hooks.pinned_versions(env) == {"hook": __version__, "mcp": __version__}
+    data = json.loads(mcp.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["other"] == {"command": "node"}
+    assert data["mcpServers"]["steersync"]["requestTimeout"] == 180000
+    assert (mcp.parent / "mcp.json.bak-steersync").is_file()
+    again = CliRunner().invoke(main, [*base, "--plan", "--json"])
+    assert all(s["done"] for s in json.loads(again.stdout)["steps"] if s["id"].startswith("mcp."))
+
+
+def test_repin_leaves_a_current_entry_alone(env: dict[str, str]) -> None:
+    mcp = _stale_machine(env, __version__)
+    before = mcp.read_text(encoding="utf-8")
+    assert hooks.repin_mcp_server(mcp, "steersync") is None
+    assert mcp.read_text(encoding="utf-8") == before
+
+
+def test_warm_runs_the_pinned_command_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    class Done:
+        def __init__(self, code: int, stderr: str = "") -> None:
+            self.returncode, self.stderr = code, stderr
+
+    outcomes: list[object] = [
+        Done(0),
+        Done(1, "error: no network\nfailed to fetch"),
+        subprocess.TimeoutExpired("uvx", 1),
+    ]
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        calls.append(command)
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    assert "uvx not found" in hooks.warm_mcp_server(1)
+    monkeypatch.setattr("steersync.hooks.shutil.which", lambda name: str(tmp_path / name))
+    monkeypatch.setattr("steersync.hooks.subprocess.run", fake_run)
+    assert hooks.warm_mcp_server(1) == f"steersync {__version__} is ready for Kiro"
+    assert calls[0][-3:] == [f"steersync[mcp]=={__version__}", "steersync", "--version"]
+    assert hooks.warm_mcp_server(1).startswith("not warmed (failed to fetch)")
+    assert hooks.warm_mcp_server(1).startswith("not warmed (")

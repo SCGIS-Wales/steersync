@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -875,7 +876,11 @@ def setup(
         return
     skipped = tuple(
         step_id
-        for flag, step_id in ((mcp, "mcp.register"), (session_hook, "hook.session"))
+        for flag, step_ids in (
+            (mcp, ("mcp.register", "mcp.pin", "mcp.warm")),
+            (session_hook, ("hook.session",)),
+        )
+        for step_id in step_ids
         if flag is False and any(s.id == step_id for s in plan.steps)
     )
     result = run_plan(
@@ -1256,13 +1261,24 @@ def config_collections(ctx: click.Context, as_json: bool) -> None:
 @click.option("--kiro", "kiro_only", is_flag=True, help="Only check the Kiro installation.")
 @click.option("--strict", is_flag=True, help="With --kiro: exit 10 below the V3 baseline.")
 @click.option("--json", "as_json", is_flag=True, help="With --kiro: machine readable output.")
+@click.option(
+    "--check-update",
+    is_flag=True,
+    help="Ask the package index (update.index_url) for the newest release.",
+)
 @click.pass_context
-def doctor(ctx: click.Context, kiro_only: bool, strict: bool, as_json: bool) -> None:
+def doctor(
+    ctx: click.Context, kiro_only: bool, strict: bool, as_json: bool, check_update: bool
+) -> None:
     """Check git, configuration and directories, and the Kiro installation.
 
     `--kiro` runs only the Kiro check: kiro-cli version, chat.agentEngine and agent files
     against the supported V3 baseline (kiro.min_cli_version). It runs `kiro-cli --version`
     and `kiro-cli settings` only, so it never starts a chat or uses Kiro credits.
+
+    The steersync versions Kiro starts (the session hook and the MCP server entry) are
+    compared with the installed one. `--check-update` makes the one network request
+    doctor ever makes: the newest release from the package index.
     """
     config, root = _bootstrap(ctx)
     env = os.environ
@@ -1310,6 +1326,45 @@ def doctor(ctx: click.Context, kiro_only: bool, strict: bool, as_json: bool) -> 
         click.echo(line)
     if not status.supported:
         click.echo(kiro_version.problem_text(status), err=True)
+    pins = hooks.pinned_versions(env)
+    click.echo(f"steersync: {__version__}")
+    click.echo(
+        f"kiro starts: session hook {pins['hook'] or '(not pinned)'}, "
+        f"mcp server {pins['mcp'] or '(not pinned)'}"
+    )
+    if (problem := hooks.pin_problem(pins)) is not None:
+        click.echo(problem, err=True)
+    if check_update:
+        click.echo(_update_line(config))
+
+
+def _latest_release(config: Config) -> str:
+    """The newest steersync version on the package index (``update.index_url``)."""
+    request = urllib.request.Request(  # noqa: S310 - update.index_url is https only
+        config.update.index_url,
+        headers={"Accept": "application/json", "User-Agent": f"steersync/{__version__}"},
+    )
+    with urllib.request.urlopen(  # nosec B310 # noqa: S310 - https only, validated in config
+        request, timeout=config.update.timeout_seconds
+    ) as response:
+        data = json.loads(response.read(_INDEX_MAX_BYTES))
+    return str(data["info"]["version"])
+
+
+# The package index answer is a few kilobytes; never read more than this.
+_INDEX_MAX_BYTES = 4_194_304
+
+
+def _update_line(config: Config) -> str:
+    """One line on whether a newer release exists; a failed request is a note."""
+    try:
+        latest = _latest_release(config)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return f"update check failed: {exc}"
+    newer = kiro_version.parse_version(latest) or (0, 0, 0)
+    if newer > (kiro_version.parse_version(__version__) or (0, 0, 0)):
+        return f"{__version__} installed, {latest} available: uv tool upgrade steersync"
+    return f"{__version__} is the newest release"
 
 
 def run() -> None:

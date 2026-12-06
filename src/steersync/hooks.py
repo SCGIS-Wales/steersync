@@ -1,13 +1,17 @@
 """Generation and installation of git hooks, Kiro hooks and MCP configuration."""
 
 import json
+import re
+import shutil
 import stat
-from collections.abc import Mapping
+import subprocess
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal, NamedTuple
 
 from steersync import __version__, gitops
 from steersync.config import Config, McpConfig
+from steersync.paths import kiro_home
 
 HOOK_MARKER = "# managed by steersync"
 # steersync needs Python 3.14. uvx resolves a tool with its default interpreter, which may
@@ -417,3 +421,128 @@ def session_hook_present(hooks_dir: Path) -> bool:
             ):
                 return True
     return False
+
+
+# --- the versions Kiro starts -------------------------------------------------------------
+
+# "steersync==0.11.0" or "steersync[mcp]==0.11.0" in a uvx command or argument list.
+_PIN_RE = re.compile(r"\bsteersync(?:\[[^\]]*\])?==(?P<version>[A-Za-z0-9.!+_-]+)")
+# The uvx executable setup runs once to download the pinned server (step mcp.warm).
+UVX_BINARY = "uvx"
+_NOT_WARMED = "Kiro downloads steersync when it first starts the server"
+
+
+def _pin(words: Iterable[str]) -> str | None:
+    found = (_PIN_RE.search(word) for word in words)
+    return next((match.group("version") for match in found if match), None)
+
+
+def _load_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except OSError, ValueError:
+        return None
+
+
+def _hook_pin(path: Path) -> str | None:
+    data = _load_json(path)
+    hooks = data.get("hooks") if isinstance(data, Mapping) else None
+    commands = [
+        hook["action"].get("command")
+        for hook in (hooks if isinstance(hooks, list) else [])
+        if isinstance(hook, Mapping) and isinstance(hook.get("action"), Mapping)
+    ]
+    return _pin(c for c in commands if isinstance(c, str) and "steersync" in c)
+
+
+def _server_words(spec: object) -> list[str]:
+    if not isinstance(spec, Mapping):
+        return []
+    command, args = spec.get("command"), spec.get("args")
+    words = [command] if isinstance(command, str) else []
+    return words + [a for a in (args if isinstance(args, list) else []) if isinstance(a, str)]
+
+
+def _mcp_pin(path: Path) -> str | None:
+    name = find_steersync_server(path)
+    data = _load_json(path) if name is not None else None
+    servers = data.get("mcpServers") if isinstance(data, Mapping) else None
+    return _pin(_server_words(servers.get(name))) if isinstance(servers, Mapping) else None
+
+
+def pinned_versions(env: Mapping[str, str]) -> dict[str, str | None]:
+    """The steersync versions Kiro starts: the SessionStart hook in
+    ``~/.kiro/hooks/steersync.json`` (``hook``) and the steersync server in
+    ``~/.kiro/settings/mcp.json`` (``mcp``). None where there is no file, no entry or an
+    unpinned command."""
+    home = kiro_home(env)
+    return {
+        "hook": _hook_pin(home / "hooks" / KIRO_HOOK_FILE),
+        "mcp": _mcp_pin(home / "settings" / "mcp.json"),
+    }
+
+
+def pin_problem(pins: Mapping[str, str | None], installed: str = __version__) -> str | None:
+    """One line when Kiro starts another steersync than the one installed, else None."""
+    stale = sorted({pin for pin in pins.values() if pin is not None and pin != installed})
+    if not stale:
+        return None
+    return (
+        f"Kiro starts steersync {' and '.join(stale)} but {installed} is installed: "
+        "run steersync setup --yes"
+    )
+
+
+def repin_mcp_server(path: Path, name: str, version: str = __version__) -> str | None:
+    """Move the steersync pin of server ``name`` in ``path`` to ``version``.
+
+    Nothing else changes. Returns the previous pin, or None when there was nothing to
+    move. The original is kept as ``<name>.bak-steersync`` and the file is replaced
+    atomically.
+    """
+    text = path.read_text("utf-8")
+    data = json.loads(text)
+    spec = data["mcpServers"][name]
+    previous = _pin(_server_words(spec))
+    if previous is None or previous == version:
+        return None
+
+    def moved(word: object) -> object:
+        if not isinstance(word, str):
+            return word
+        return _PIN_RE.sub(lambda m: m.group(0).replace(m.group("version"), version), word)
+
+    updated = {**spec, "command": moved(spec.get("command"))}
+    if isinstance(spec.get("args"), list):
+        updated["args"] = [moved(a) for a in spec["args"]]
+    data["mcpServers"][name] = updated
+    path.with_name(path.name + ".bak-steersync").write_text(text, encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.steersync-tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.chmod(path.stat().st_mode & 0o777)
+    tmp.replace(path)
+    return previous
+
+
+def warm_mcp_server(timeout: float) -> str:
+    """Run the pinned uvx command once, so Kiro's first start does not spend its startup
+    window downloading steersync. Returns what happened; a failure is only a note."""
+    uvx = shutil.which(UVX_BINARY)
+    if uvx is None:
+        return f"uvx not found; {_NOT_WARMED}"
+    command = [uvx, "--quiet", *DEFAULT_MCP_ARGS[:-1], "--version"]
+    try:
+        done = subprocess.run(  # nosec B603 - argument list, no shell
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"not warmed ({exc}); {_NOT_WARMED}"
+    if done.returncode != 0:
+        reason = (done.stderr.strip().splitlines() or ["unknown error"])[-1]
+        return f"not warmed ({reason}); {_NOT_WARMED}"
+    return f"steersync {__version__} is ready for Kiro"

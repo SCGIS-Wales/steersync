@@ -19,7 +19,7 @@ Every command, its options and the exit codes.
 | `steersync mcp` (or `steersync-mcp`) | Run the MCP stdio server. |
 | `steersync schema export [--kind K]... [--out DIR]` | Write the JSON Schemas of steering, skill, agent and hook files. |
 | `steersync config show\|validate\|default\|collections` | Inspect configuration and the resolved collection directories. |
-| `steersync doctor` | Report git version, resolved paths, remote, project slug and the Kiro CLI harness. |
+| `steersync doctor [--check-update]` | Report git version, resolved paths, remote, project slug, the Kiro CLI harness and the steersync versions Kiro starts. `--check-update` also asks the package index for the newest release. |
 | `steersync fleet` | Every registered repository: a table, then (on a terminal) what to push or pull. |
 | `steersync fleet status [--json] [--refresh\|--no-refresh] [--state S] [--global]` | The table, or the stable JSON document. `~/.kiro` is shown only with `--global` (or `fleet.include_global: true`). |
 | `steersync fleet push [--repo PATH]... [--state S]... [--all] [--global]` plus the plan options | Propose several repositories, one merge request each; one plan, one approval. |

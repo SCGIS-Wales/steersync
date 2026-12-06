@@ -14,7 +14,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from steersync import budget, gitlab, gitops, kiro_version, registry, sync, transport
+from steersync import (
+    __version__,
+    budget,
+    gitlab,
+    gitops,
+    hooks,
+    kiro_version,
+    registry,
+    sync,
+    transport,
+)
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.lint import lint_paths, lint_workspace, merge_reports
@@ -183,6 +193,13 @@ class DoctorReport(_Report):
         description="Per collection workspace and global directories"
     )
     kiro: KiroReport
+    installed: str = Field(description="The steersync version answering this call")
+    pins: dict[str, str | None] = Field(
+        description="steersync versions Kiro starts: the session hook and the MCP server entry"
+    )
+    pin_problem: str | None = Field(
+        description="Set when Kiro starts another steersync than the one installed"
+    )
 
 
 def load(cwd: str | None) -> tuple[Config, Path | None]:
@@ -416,6 +433,7 @@ def doctor(cwd: str | None = None) -> DoctorReport:
         if (glob := global_collection_dir(collection, env)) is not None:
             entry["global"] = str(glob)
         directories[name] = entry
+    pins = hooks.pinned_versions(env)
     return DoctorReport(
         git=gitops.git_version(config),
         config=str(config.source_file or "packaged defaults"),
@@ -427,6 +445,9 @@ def doctor(cwd: str | None = None) -> DoctorReport:
         project=gitops.project_slug(origin) if origin else None,
         directories=directories,
         kiro=_kiro(config, root),
+        installed=__version__,
+        pins=pins,
+        pin_problem=hooks.pin_problem(pins),
     )
 
 
