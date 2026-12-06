@@ -1,6 +1,7 @@
 """Resilience and GitLab workflow: offline pulls, proposal warnings, merge requests, bootstrap."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,15 @@ from steersync.config import Config, load_config
 from steersync.errors import GitError, GitLabError, SteersyncError
 from steersync.hooks import merge_mcp_config, write_kiro_hook
 from steersync.paths import kiro_home
-from tests.conftest import PROJECT_SLUG, CentralCommit, central_global, central_project, git
+from tests.conftest import (
+    HASHED_BRANCH,
+    PROJECT_SLUG,
+    CentralCommit,
+    central_global,
+    central_project,
+    git,
+    with_branch_settings,
+)
 
 
 @pytest.fixture
@@ -235,6 +244,7 @@ def gitlab_config(env: dict[str, str], central: Path, tmp_path: Path) -> Config:
         f"remote:\n  url: {central}\n  allow_local: true\n"
         f"paths:\n  cache_dir: {tmp_path / 'cache'}\n"
         "gitlab:\n  api_url: https://gitlab.example.com/api/v4\n  project: platform/kiro-config\n"
+        f"{HASHED_BRANCH}"
     )
     return load_config(env=env, explicit=path)
 
@@ -302,7 +312,7 @@ def test_merge_request_command_and_tool(
 ) -> None:
     # Keep the first proposal so `mr` has another open merge request to list.
     settings = tmp_path / "gl.yaml"
-    settings.write_text(settings.read_text() + "branch:\n  supersede_own: false\n")
+    settings.write_text(with_branch_settings(settings.read_text(), "  supersede_own: false\n"))
     gitlab_config = load_config(env=env, explicit=settings)
     _write_steering(project, "a.md", "# A\n\nOne.\n")
     with pytest.raises(GitLabError, match="not on the central remote"):
@@ -495,7 +505,9 @@ def test_prompts_and_agents_md_round_trip(
     assert "/.kiro/prompts/" in text
     # settings, sandbox and cli-settings share .kiro/settings: one exclude line.
     assert text.count("/.kiro/settings/") == 1
-    assert init.stdout.count("/.kiro/settings/") == 1
+    # In the exclude step's list (entries end in "," or ")"); a target path may hold it too.
+    listed = re.findall(r"/\.kiro/settings/[,)]", init.stdout)
+    assert len(listed) == 1, init.stdout
     assert "/AGENTS.md" not in text
     assert "/./" not in text
     assert git("status", "--porcelain", "--", "AGENTS.md", cwd=project, env=env).startswith("??")

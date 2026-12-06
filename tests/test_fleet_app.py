@@ -15,7 +15,7 @@ from steersync import fleet, fleet_app, gitops, registry
 from steersync.cli import main
 from steersync.config import Config
 from steersync.fleet import Outcome, RepoStatus
-from steersync.fleet_app import Deps, FleetApp, OverwriteScreen, TextScreen
+from steersync.fleet_app import LINK_TOAST_SECONDS, Deps, FleetApp, OverwriteScreen, TextScreen
 from steersync.fleet_view import Action, headline, rows, toast_text
 from steersync.paths import registry_path
 from steersync.progress import OnTick, Tick
@@ -507,3 +507,58 @@ def test_bare_fleet_opens_the_application_and_prints_the_summary(
     assert "FAILED" in result.stderr
     assert seen[0].include_global is False
     assert seen[0].home == str(Path.home())
+
+
+def test_a_push_shows_its_merge_request_link(fleet_env: dict[str, Path]) -> None:
+    """The link is in the toast, on the status line, first in the detail pane, and u copies
+    it; a click on it in the detail pane opens it."""
+    url = "https://gitlab.example.com/acme/configs/-/merge_requests/9"
+    opened: list[str] = []
+    copied: list[str] = []
+
+    def run(action: Action, row: RepoStatus, on_tick: OnTick) -> Outcome:
+        return done(action, row, merge_request=url)
+
+    async def scenario() -> None:
+        app = app_for(fleet_env, run=run, opened=opened, copied=copied)
+        async with app.run_test(size=(140, 30)) as pilot:
+            await ready(app, pilot)
+            ahead = path_of(fleet_env, "ahead")
+            move_to(app, ahead)
+            await pilot.press("u")
+            assert copied == []  # no merge request yet
+            await pilot.press("p")
+            await ready(app, pilot)
+            status = str(app.query_one("#status", Static).render())
+            assert status.startswith("Pushed 1")
+            assert url in status
+            assert any(url in str(n.message) for n in app._notifications)
+            assert any(n.timeout == LINK_TOAST_SECONDS for n in app._notifications)
+            row = next(r for r in app.view.report.repositories if r.path == ahead)
+            app.view = app.view._replace(
+                report=app.view.report.model_copy(
+                    update={
+                        "repositories": tuple(
+                            r.model_copy(update={"merge_request": url, "merge_request_iid": 9})
+                            if r is row
+                            else r
+                            for r in app.view.report.repositories
+                        )
+                    }
+                )
+            )
+            move_to(app, ahead)
+            app._draw_detail()
+            await pilot.pause()
+            await pilot.press("u")
+            assert copied == [url]
+            detail = app.query_one("#detail", Static)
+            assert url in str(detail.render())
+            # Long lines wrap in the pane, so look for the link row by row.
+            for y in range(detail.size.height):
+                await pilot.click("#detail", offset=(3, y))
+                if opened:
+                    break
+            assert opened == [url]
+
+    asyncio.run(scenario())

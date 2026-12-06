@@ -409,8 +409,10 @@ UserSource = Literal["os", "email", "name"]
 class BranchConfig(_Strict):
     # Placeholders: {project} (the project slug), {user}, {hash}. The template must
     # start with a fixed prefix followed by {project} so proposals for one project
-    # can be found with a glob.
-    template: str = Field(default="kiro-config/{project}/{user}-{hash}", min_length=1)
+    # can be found with a glob. Without {hash} (the default) each user has one branch,
+    # and so one merge request, per project: every push updates it. With {hash} each
+    # new content gets its own branch.
+    template: str = Field(default="kiro-config/{project}/{user}", min_length=1)
     hash_length: int = Field(default=8, ge=6, le=64)
     # Where {user} comes from, first match wins: the operating system user name
     # (letters and digits only), the local part of the git user.email, or the git
@@ -430,8 +432,8 @@ class BranchConfig(_Strict):
         if unknown:
             msg = f"unknown placeholder(s) in branch template: {sorted(unknown)}"
             raise ValueError(msg)
-        if "{hash}" not in value:
-            msg = "branch template must contain {hash} so identical pushes dedupe"
+        if "{user}" not in value and "{hash}" not in value:
+            msg = "branch template must contain {user} (or {hash}) so proposals do not collide"
             raise ValueError(msg)
         if "{project}" not in value:
             msg = "branch template must contain {project} so proposals are per repository"
@@ -445,6 +447,11 @@ class BranchConfig(_Strict):
             msg = "user_from must list at least one source"
             raise ValueError(msg)
         return value
+
+    @property
+    def stable(self) -> bool:
+        """One branch per project and user, updated by every push (no ``{hash}``)."""
+        return "{hash}" not in self.template
 
     def project_glob(self, project: str) -> str:
         """Return the glob matching every proposal branch of ``project``."""

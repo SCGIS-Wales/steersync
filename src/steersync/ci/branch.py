@@ -1,11 +1,13 @@
 """Parse a steersync proposal branch name back into its project, user and hash.
 
 The inverse of ``gitops.build_branch_name``: the configured ``branch.template`` (default
-``kiro-config/{project}/{user}-{hash}``) is turned into a regular expression. Project
+``kiro-config/{project}/{user}``, one branch per project and user) is turned into a regular
+expression. Project
 slugs may contain slashes (``group/app``); users are lower case letters, digits and
-dashes; the hash is ``branch.hash_length`` lower case hexadecimal characters. The stable
-``{user}`` form (the template without ``{hash}`` and the separator before it) is accepted
-too. A global proposal uses the project ``global`` (see ``sync._propose``) and parses to
+dashes; the hash is ``branch.hash_length`` lower case hexadecimal characters. A hashed
+template also accepts its stable ``{user}`` form (without ``{hash}`` and the separator
+before it), and the stable default also accepts ``{user}-{hash}`` branches of older
+versions. A global proposal uses the project ``global`` (see ``sync._propose``) and parses to
 ``scope="global"`` with no project.
 """
 
@@ -62,8 +64,11 @@ def _pattern(template: str, hash_length: int) -> re.Pattern[str]:
 
 
 def _templates(template: str) -> tuple[str, ...]:
+    """The hashed form first, so ``jdoe-0123abcd`` is user ``jdoe`` with a hash."""
     stable = stable_template(template)
-    return (template,) if stable == template else (template, stable)
+    if stable == template:  # the stable default: older versions added "-{hash}"
+        return (template + "-{hash}", template)
+    return (template, stable)
 
 
 def parse_proposal_branch(config: Config, name: str) -> Proposal | None:

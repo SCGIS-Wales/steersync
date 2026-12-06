@@ -95,6 +95,7 @@ KEYS: tuple[tuple[str, str], ...] = (
     ("g", "show or hide ~/.kiro for this session"),
     ("r", "refresh from the central repository"),
     ("m", "open the merge request of the cursor row"),
+    ("u", "copy the merge request link of the cursor row"),
     ("y", "copy the rerun command of a failed row"),
     ("L", "show or hide the log"),
     ("?", "this help"),
@@ -318,15 +319,15 @@ def detail_lines(
         lines.append(_amounts(row))
     if row.offline:
         lines.append("offline: cached copy, push and pull are disabled")
+    if row.merge_request:  # near the top, so a long file list never hides it
+        iid = f" !{row.merge_request_iid}" if row.merge_request_iid is not None else ""
+        lines.extend(["", f"merge request{iid} (m opens, u copies)", row.merge_request])
+    elif row.proposals:
+        lines.extend(["", f"{_plural(len(row.proposals), 'open proposal', 'open proposals')}"])
     files = _files(row)
     if files:
         lines.append("")
         lines.extend(files)
-    if row.merge_request:
-        iid = f" !{row.merge_request_iid}" if row.merge_request_iid is not None else ""
-        lines.extend(["", f"merge request{iid} (m opens)", row.merge_request])
-    elif row.proposals:
-        lines.extend(["", f"{_plural(len(row.proposals), 'open proposal', 'open proposals')}"])
     if len(lines) > limit:
         hidden = len(lines) - limit + 1
         lines = [*lines[: limit - 1], f"and {hidden} more"]
@@ -444,6 +445,15 @@ def toast_text(action: Action, outcomes: Sequence[Outcome]) -> str:
     if skipped:
         parts.append(f"skipped {skipped}")
     return " · ".join(parts)
+
+
+def merge_request_links(outcomes: Sequence[Outcome]) -> list[str]:
+    """``app: https://.../merge_requests/9`` for every push that opened or updated one."""
+    return [
+        f"{o.path.rstrip('/').rsplit('/', 1)[-1] or o.path}: {o.merge_request}"
+        for o in outcomes
+        if o.merge_request and o.status == "done"
+    ]
 
 
 def status_text(action: Action, index: int, count: int, row: RepoStatus, message: str) -> str:

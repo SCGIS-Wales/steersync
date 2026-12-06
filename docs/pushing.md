@@ -33,44 +33,70 @@ Pulls always come from the central repository's default branch (`remote.default_
 you are working in:
 
 ```text
-kiro-config/{project}/{user}-{hash}
-kiro-config/acme/platform/payments-api/jdoe-3f9a1c2e
+kiro-config/{project}/{user}
+kiro-config/acme/platform/payments-api/jdoe
 ```
 
 `{project}` is the slug of the project's origin URL, `{user}` comes from the sources listed
 in `branch.user_from` (the operating system user name first, without a domain, so a
 domain joined login such as `jdoe@corp.example.com` or `CORP\jdoe` gives `jdoe`, then the
 local part of the git `user.email`, then the git `user.name`; reduced to letters, digits and
-dashes) and `{hash}`
-covers every synced file, so two people proposing identical content share one branch and a
-second identical push is reported as `already-proposed`. The template is configurable; it
-must keep `{project}` and `{hash}`.
+dashes).
 
-### A new proposal replaces your earlier ones
+### One branch, and one merge request, per project and user
 
-Each push with new content gets a new `{hash}` and so a new branch. Your earlier branch for
-the same project is then out of date. After a push succeeds, steersync removes it and says
-so on the same line:
+Every push to a project updates your one proposal branch for it, so GitLab keeps one merge
+request per project and user however often you push; reviewers see the latest content in the
+same merge request. The update replaces the branch only while it still points at what
+steersync last saw there (`--force-with-lease`), so a commit someone added to it in the
+meantime is never lost: the push fails and says so instead.
 
 ```text
-pushed: pushed 3 change(s) to kiro-config/acme/payments-api/jdoe-7c41d0e2; replaced 1 earlier proposal of yours
+pushed: pushed 3 change(s) to kiro-config/acme/payments-api/jdoe
+pushed: updated 4 change(s) on kiro-config/acme/payments-api/jdoe
+already-proposed: your open proposal already holds this content
+```
+
+A push of content your branch already holds pushes nothing and is reported as
+`already-proposed`. `steersync fleet` and `steersync status` show a repository as `proposed`
+while the branch holds exactly your local content (steersync records what it last proposed
+from this machine in its state folder, `proposals.json`).
+
+To get a new branch for every new content instead, add `{hash}` (a digest of every synced
+file) to the template; two people proposing identical content then share one branch:
+
+```yaml
+branch:
+  template: "kiro-config/{project}/{user}-{hash}"
+```
+
+The template must keep `{project}`, and `{user}` or `{hash}`.
+
+### Earlier proposals are replaced
+
+Branches named `kiro-config/{project}/{user}-{hash}` (from older steersync versions, or
+with the `{hash}` template) are out of date once you push again. After a push, steersync
+removes yours for the same project and says so on the same line:
+
+```text
+pushed: updated 3 change(s) on kiro-config/acme/payments-api/jdoe; replaced 2 earlier proposals of yours
 ```
 
 A branch is yours only when its name is exactly what this push would produce for this
-project and this `{user}`, with some other hash of `branch.hash_length` hexadecimal
-characters. So these are never touched:
+project and this `{user}`, with some hash of `branch.hash_length` hexadecimal characters.
+So these are never touched:
 
-- another person's proposal, such as `kiro-config/acme/payments-api/asmith-3f9a1c2e`;
+- another person's proposal, such as `kiro-config/acme/payments-api/asmith`;
 - your own proposal under another user spelling, such as `jdoe-corp-example-com-3f9a1c2e`;
 - proposals for other projects or for the global scope;
 - any branch outside the template, and the default branch.
 
 When a GitLab token is set, the open merge request of each earlier branch is closed first
-with the note `Superseded by` and the new merge request URL (or the new branch name). GitLab
-closes a merge request whose source branch is deleted anyway; the note says why. Then the
-branch is deleted. A failure to close or delete is one warning line and never fails the
-push. `steersync push --dry-run` says what would be replaced. In `--json` output the names
-are in `superseded`.
+with the note `Superseded by` and the merge request URL (or the branch name). Then the branch
+is deleted. Without a token steersync cannot close merge requests, and the push line says
+so: close them in GitLab, or export the token and push again. A failure to close or delete
+is one warning line and never fails the push. `steersync push --dry-run` says what would be
+replaced. In `--json` output the names are in `superseded`.
 
 Switch it off to keep every proposal:
 

@@ -195,3 +195,14 @@ def test_parse_inverts_the_stable_form(project: str, user: str) -> None:
     assert proposal is not None
     assert (proposal.user, proposal.content_hash) == (user, None)
     assert proposal.project == (None if project == GLOBAL_PROJECT else project)
+
+
+def test_the_stable_default_also_reads_hashed_branches_of_older_versions() -> None:
+    config = Config()
+    assert config.branch.stable
+    stable = parse_proposal_branch(config, "kiro-config/acme/api/jdoe")
+    assert stable == Proposal("kiro-config/acme/api/jdoe", "project", "acme/api", "jdoe", None)
+    older = parse_proposal_branch(config, "kiro-config/acme/api/jdoe-0123abcd")
+    assert older == Proposal(
+        "kiro-config/acme/api/jdoe-0123abcd", "project", "acme/api", "jdoe", "0123abcd"
+    )

@@ -42,17 +42,20 @@ git:
 branch:
   # Proposal branch on the central repository. Placeholders: {project} (slug of the
   # project repository), {user}, {hash} (digest of every synced file). The prefix up
-  # to {user} is used to find other open proposals for the same project.
-  template: "kiro-config/{project}/{user}-{hash}"
+  # to {user} is used to find other open proposals for the same project. Without
+  # {hash} each user has one branch, and so one merge request, per project: every push
+  # updates it. Add "-{hash}" to get a new branch for every new content instead.
+  template: "kiro-config/{project}/{user}"
   hash_length: 8
   # Where {user} comes from, first match wins: os (the operating system user name,
   # letters and digits only), email (local part of git user.email), name (git user.name).
   user_from: [os, email, name]
   # Warn when another proposal branch for the same project is still on the remote.
   warn_existing: true
-  # After a successful push, delete your own earlier proposal branches for the same
-  # project: same template, same {user}, another {hash}. Their open merge requests are
-  # closed first with a note when a GitLab token is set. Nobody else's branch is touched.
+  # After a push, delete your own earlier proposal branches for the same project: same
+  # template, same {user}, another {hash} (or the "-{hash}" branches of older steersync
+  # versions). Their open merge requests are closed first with a note when a GitLab token
+  # is set; without one they stay open (a warning says so). Nobody else's branch is touched.
   supersede_own: true
 
 # Merge requests through the GitLab API. Everything is optional: push options already

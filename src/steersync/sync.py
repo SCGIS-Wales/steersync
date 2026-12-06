@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Literal, NamedTuple, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
 
-from steersync import backups, central_meta, gitlab, gitops, paths, progress, proposal
+from steersync import (
+    backups,
+    central_meta,
+    gitlab,
+    gitops,
+    paths,
+    progress,
+    proposal,
+    proposal_state,
+)
 from steersync.config import CollectionConfig, Config, remote_host, validate_remote_url
 from steersync.errors import (
     ClientTooOldError,
@@ -936,9 +945,13 @@ def _propose(
             proposal=text,
             superseded=earlier,
         )
-    if gitops.remote_branch_exists(config, url, branch, env=git_env):
+    stable = config.branch.stable
+    # A stable branch is updated in place: the push is guarded by the commit it replaces.
+    lease = (gitops.remote_head_oid(config, url, branch, env=git_env) or "") if stable else None
+    if not stable and gitops.remote_branch_exists(config, url, branch, env=git_env):
         emit(Tick("merge-request", None, "confirming the merge request"))
         mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
+        proposal_state.record(environment, url, branch, digest)
         return PushResult(
             "already-proposed",
             project,
@@ -1004,6 +1017,37 @@ def _propose(
                 report,
                 "no changes after staging",
             )
+        if lease and _same_tree(config, cache_dir, url, branch, commit, cache_env):
+            emit(Tick("merge-request", None, "confirming the merge request"))
+            mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
+            proposal_state.record(environment, url, branch, digest)
+            superseded = _supersede(
+                config,
+                environment,
+                url,
+                earlier,
+                f"Superseded by {mr_url or branch}",
+                delete=lambda name: gitops.delete_remote_branch(
+                    config, cache_dir, url=url, branch=name, env=cache_env
+                ),
+            )
+            return PushResult(
+                "already-proposed",
+                project,
+                names,
+                branch,
+                None,
+                digest,
+                plan,
+                report,
+                "your open proposal already holds this content"
+                + _replaced(config, environment, superseded),
+                _still_open(config, others, superseded),
+                mr_url,
+                mr_note,
+                text,
+                superseded,
+            )
         emit(Tick("transfer", None, f"pushing {branch}"))
         _, options_delivered = gitops.push_branch(
             config,
@@ -1013,6 +1057,7 @@ def _propose(
             push_options=options,
             env=cache_env,
             on_progress=_git_progress(emit, "transfer", "send", listening),
+            lease=lease,
         )
     finally:
         # Always leave the cache on a clean default branch, even after a failed push.
@@ -1025,6 +1070,7 @@ def _propose(
         )
     emit(Tick("merge-request", None, "confirming the merge request"))
     mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
+    proposal_state.record(environment, url, branch, digest)
     superseded = _supersede(
         config,
         environment,
@@ -1044,9 +1090,10 @@ def _propose(
         digest,
         plan,
         report,
-        f"pushed {plan.change_count} change(s) to {branch}"
+        f"{'updated' if lease else 'pushed'} {plan.change_count} change(s) "
+        f"{'on' if lease else 'to'} {branch}"
         + ("" if options_delivered or not options else " (push options not accepted by remote)")
-        + (f"; replaced {_earlier(len(superseded))}" if superseded else ""),
+        + _replaced(config, environment, superseded),
         _still_open(config, others, superseded),
         mr_url,
         mr_note,
@@ -1082,13 +1129,17 @@ def own_earlier(
     branch never matches.
     """
     protected = {current, config.remote.default_branch}
+    templates = [config]
+    if config.branch.stable:  # the "{user}-{hash}" branches of older steersync versions
+        hashed = config.branch.model_copy(update={"template": config.branch.template + "-{hash}"})
+        templates.append(config.model_copy(update={"branch": hashed}))
     return tuple(
         name
         for name in branches
         if name not in protected
         and any(
-            gitops.build_branch_name(config, project=project, user=user, content_hash=digest)
-            == name
+            gitops.build_branch_name(each, project=project, user=user, content_hash=digest) == name
+            for each in templates
             for digest in _hex_windows(name, config.branch.hash_length)
         )
     )
@@ -1096,6 +1147,20 @@ def own_earlier(
 
 def _earlier(count: int) -> str:
     return f"{count} earlier proposal{'' if count == 1 else 's'} of yours"
+
+
+def _replaced(config: Config, env: Mapping[str, str], superseded: Sequence[str]) -> str:
+    """``; replaced 1 earlier proposal of yours``, saying when their merge requests stay open.
+
+    Without a GitLab token the branches are deleted (so the old content can never be merged
+    by mistake) but their merge requests cannot be closed.
+    """
+    if not superseded:
+        return ""
+    text = f"; replaced {_earlier(len(superseded))}"
+    if not gitlab.token_available(config, env):
+        text += f" (without {config.gitlab.token_env}, steersync cannot close their merge requests)"
+    return text
 
 
 def _still_open(
@@ -1125,6 +1190,18 @@ def _close_superseded(
             gitlab.close_merge_request(client, request.iid, note)
         except GitLabError as exc:
             log.warning("could not close merge request !%d: %s", request.iid, exc)
+
+
+PROPOSAL_REF = "refs/steersync/proposal"
+
+
+def _same_tree(
+    config: Config, cache_dir: Path, url: str, branch: str, commit: str, env: Mapping[str, str]
+) -> bool:
+    """Whether the remote ``branch`` already holds exactly the tree of ``commit``."""
+    gitops.fetch_branch(config, cache_dir, url=url, branch=branch, into=PROPOSAL_REF, env=env)
+    ours = gitops.tree_of(config, cache_dir, commit, env=env)
+    return ours == gitops.tree_of(config, cache_dir, PROPOSAL_REF, env=env)
 
 
 def _supersede(

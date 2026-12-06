@@ -153,16 +153,27 @@ def project(tmp_path: Path, env: dict[str, str]) -> Path:
     return work
 
 
+# Most tests were written for one branch per content ("-{hash}"), a supported mode; the
+# default, one stable branch per project and user, has its own tests (test_stable_branch.py).
+HASHED_BRANCH = "branch:\n  template: kiro-config/{project}/{user}-{hash}\n"
+
+
 @pytest.fixture
 def config_file(tmp_path: Path, central: Path) -> Path:
     path = tmp_path / "steersync.yaml"
     path.write_text(
         f"remote:\n  url: {central}\n  allow_local: true\n"
         f"paths:\n  cache_dir: {tmp_path / 'cache'}\n"
-        "git:\n  retry_backoff_seconds: 0\n  retry_max_backoff_seconds: 0\n",
+        "git:\n  retry_backoff_seconds: 0\n  retry_max_backoff_seconds: 0\n"
+        f"{HASHED_BRANCH}",
         encoding="utf-8",
     )
     return path
+
+
+def with_branch_settings(text: str, lines: str) -> str:
+    """``text`` (a config file with :data:`HASHED_BRANCH`) with more ``branch:`` settings."""
+    return text.replace(HASHED_BRANCH, HASHED_BRANCH + lines)
 
 
 @pytest.fixture

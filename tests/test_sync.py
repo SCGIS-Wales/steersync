@@ -22,6 +22,7 @@ from tests.conftest import (
     central_project,
     git,
     lock_file,
+    with_branch_settings,
 )
 
 
@@ -485,7 +486,8 @@ def _branch_on_central(central: Path, env: dict[str, str], name: str) -> None:
 
 
 def _config_with(config_file: Path, env: dict[str, str], extra: str) -> Config:
-    config_file.write_text(config_file.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    text = config_file.read_text(encoding="utf-8")
+    config_file.write_text(with_branch_settings(text, extra), encoding="utf-8")
     return load_config(env=env, explicit=config_file)
 
 
@@ -500,7 +502,10 @@ def test_second_push_replaces_the_first(
     assert _proposals(central, env) == [second.branch]
     assert second.superseded == (first.branch,)
     assert second.existing_branches == ()
-    assert second.message.endswith("; replaced 1 earlier proposal of yours")
+    assert (
+        "; replaced 1 earlier proposal of yours (without GITLAB_TOKEN, steersync cannot close"
+        in second.message
+    )
     assert "main" in _central_branches(central, env)
 
 
@@ -521,7 +526,7 @@ def test_dry_run_lists_what_would_be_replaced(
 def test_supersede_can_be_switched_off(
     config_file: Path, env: dict[str, str], project: Path, central: Path
 ) -> None:
-    config = _config_with(config_file, env, "branch:\n  supersede_own: false\n")
+    config = _config_with(config_file, env, "  supersede_own: false\n")
     _note(project, "One.")
     first = sync.push(config, workspace_root=project, env=env)
     _note(project, "Two.")
@@ -535,7 +540,7 @@ def test_supersede_can_be_switched_off(
 def test_supersede_works_without_the_warning(
     config_file: Path, env: dict[str, str], project: Path, central: Path
 ) -> None:
-    config = _config_with(config_file, env, "branch:\n  warn_existing: false\n")
+    config = _config_with(config_file, env, "  warn_existing: false\n")
     _branch_on_central(central, env, THEIRS)
     _note(project, "One.")
     first = sync.push(config, workspace_root=project, env=env)
@@ -735,7 +740,7 @@ def test_a_failed_close_still_deletes_the_branch(
 
 
 def test_own_earlier_matches_only_this_user() -> None:
-    config = Config()
+    config = Config.model_validate({"branch": {"template": "kiro-config/{project}/{user}-{hash}"}})
     mine = gitops.build_branch_name(
         config, project="team/app", user="jdoe", content_hash="3580d539"
     )

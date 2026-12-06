@@ -11,7 +11,7 @@ from click.testing import CliRunner
 from steersync import __version__, hooks, mcp_tools
 from steersync.cli import main
 from steersync.config import CONFIG_SCHEMA_URL, Config
-from tests.conftest import PROJECT_SLUG, CentralCommit, central_project, git
+from tests.conftest import PROJECT_SLUG, CentralCommit, central_project, git, with_branch_settings
 
 
 @pytest.fixture
@@ -185,7 +185,7 @@ def test_other_proposals_are_one_line(
 ) -> None:
     # Keep earlier proposals: by default a new push replaces them.
     text = config_file.read_text(encoding="utf-8")
-    config_file.write_text(text + "branch:\n  supersede_own: false\n", encoding="utf-8")
+    config_file.write_text(with_branch_settings(text, "  supersede_own: false\n"), encoding="utf-8")
     steering = in_project / ".kiro" / "steering"
     steering.mkdir(parents=True, exist_ok=True)
     for n in range(3):  # three pushes with different content leave two earlier proposals
@@ -210,7 +210,10 @@ def test_push_says_it_replaced_earlier_proposals_in_one_line(
         assert result.exit_code == 0, result.output
     lines = [line for line in result.output.splitlines() if "proposal" in line]
     assert len(lines) == 1
-    assert lines[0].endswith("; replaced 1 earlier proposal of yours")
+    assert (
+        "; replaced 1 earlier proposal of yours (without GITLAB_TOKEN, steersync cannot close"
+        in lines[0]
+    )
     (steering / "note.md").write_text("# Note\n\nEdit 2.\n", encoding="utf-8")
     dry = runner.invoke(main, ["push", "--dry-run"])
     assert "would replace 1 earlier proposal of yours" in dry.output

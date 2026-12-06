@@ -66,6 +66,7 @@ Changelog = "https://github.com/SCGIS-Wales/steersync/blob/main/CHANGELOG.md"
 test = [
   "pytest>=9.2,<10",
   "pytest-cov>=7.1,<8",
+  "pytest-xdist>=3.8,<4",
   "hypothesis>=6.140,<7",
   "mcp>=2.3,<3",
   "jsonschema>=4.23,<5",

@@ -16,7 +16,7 @@
           "type": "boolean"
         },
         "template": {
-          "default": "kiro-config/{project}/{user}-{hash}",
+          "default": "kiro-config/{project}/{user}",
           "minLength": 1,
           "title": "Template",
           "type": "string"
@@ -1618,7 +1618,7 @@
       "default": {
         "hash_length": 8,
         "supersede_own": true,
-        "template": "kiro-config/{project}/{user}-{hash}",
+        "template": "kiro-config/{project}/{user}",
         "user_from": [
           "os",
           "email",
