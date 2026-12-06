@@ -273,7 +273,7 @@ UNEXPECTED = ErrorGuide("internal error", "steersync doctor, and report the erro
 
 def describe_error(exc: BaseException) -> str:
     """The error text an agent reads: kind and exit code, reason, and the next command."""
-    guide = next((ERROR_GUIDE[c] for c in type(exc).__mro__ if c in ERROR_GUIDE), None)
+    guide = next((g for c in type(exc).__mro__ if (g := ERROR_GUIDE.get(c)) is not None), None)
     if guide is None:
         guide, reason = UNEXPECTED, f"unexpected {type(exc).__name__}: {exc}"
     else:

@@ -123,6 +123,7 @@ def effective(collection: str, cwd: str | None = None) -> EffectiveReport:
     result = sync.status(config, workspace_root=root, run_lint=False, collections=[collection])
     files: list[EffectiveFile] = []
     if root is not None and (target := workspace_collection_dir(selected, root)) is not None:
+        states: dict[str, State]
         plan = (result.workspace or {}).get(collection)
         if plan is not None:
             states = _workspace_states(plan)
