@@ -249,6 +249,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  smoke-macos:
+    # The wheel is pure Python (py3-none-any), so the one file serves every Mac. This
+    # job installs that exact wheel on Apple Silicon and Intel macOS before it can be
+    # published.
+    name: Smoke test the wheel (${{ matrix.os }})
+    needs: [build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Download the distribution built by this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Install and run the wheel
+        run: |
+          uname -m
+          wheel="$(ls dist/*-py3-none-any.whl)"
+          uv venv --python "${PYTHON_VERSION}" "${RUNNER_TEMP}/smoke"
+          uv pip install --python "${RUNNER_TEMP}/smoke/bin/python" "${wheel}"
+          "${RUNNER_TEMP}/smoke/bin/steersync" --version
+          "${RUNNER_TEMP}/smoke/bin/steersync" config default >/dev/null
+          "${RUNNER_TEMP}/smoke/bin/steersync" lint docs/examples
+          "${RUNNER_TEMP}/smoke/bin/steersync" doctor --kiro
+          "${RUNNER_TEMP}/smoke/bin/steersync" fleet --plain --help >/dev/null
+          uvx --python "${PYTHON_VERSION}" --from "steersync[mcp] @ file://${PWD}/${wheel}" \
+            steersync-mcp </dev/null
+
   prepare:
     # Pull requests never release. A push to main releases automatically: the job
     # finds the merged pull request, decides the version bump (release:* label, then
@@ -375,7 +416,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI (trusted publishing)
-    needs: [prepare, build]
+    needs: [prepare, build, smoke-macos]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
