@@ -51,6 +51,7 @@ LintProfile = Literal[
     "prompt",
     "workflow",
     "kiroignore",
+    "review",
     "json",
     "generic",
 ]
@@ -66,6 +67,7 @@ LINT_PROFILES: tuple[str, ...] = (
     "prompt",
     "workflow",
     "kiroignore",
+    "review",
     "json",
     "generic",
 )
@@ -225,6 +227,17 @@ class KiroLimitsConfig(_Strict):
     agent_file_resources_chars: int = Field(default=100_000, ge=1)
     file_chars_truncate: int = Field(default=50_000, ge=1)
     file_bytes_skip: int = Field(default=1_048_576, ge=1)
+    # Kiro reviewer reads REVIEW.md and REVIEW_RULES.yaml up to 128 KB each.
+    review_file_bytes: int = Field(default=131_072, ge=1)
+
+
+class ReviewRuleKeysConfig(_Strict):
+    """Keys of REVIEW_RULES.yaml (README of kirodotdev/kiro-reviewer-action)."""
+
+    top: tuple[str, ...] = ("default-rule", "custom-rules", "file-exclusions")
+    default_rule: tuple[str, ...] = ("confidence-threshold",)
+    custom_rule: tuple[str, ...] = ("id", "rule", "blocking", "file-patterns")
+    file_exclusions: tuple[str, ...] = ("use-defaults", "exclude", "include")
 
 
 # Top level keys of a Kiro V3 agent (IDE 1.x and CLI 3.x schema).
@@ -255,6 +268,16 @@ _LEGACY_AGENT_KEYS: dict[str, str] = {
 }
 
 
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+# The first Kiro CLI release that runs each hook trigger (Kiro hook types reference).
+_HOOK_TRIGGER_MIN_CLI: dict[str, str] = {
+    "PreCompact": "3.1.0",
+    "PostCompact": "3.1.0",
+    "PermissionRequest": "3.4.0",
+    "SubagentStop": "3.6.0",
+}
+
+
 class LintConfig(_Strict):
     # Best practice warnings from the Kiro documentation. Never errors.
     practices: bool = True
@@ -274,9 +297,20 @@ class LintConfig(_Strict):
     agent_fields: tuple[str, ...] = _V3_AGENT_FIELDS
     legacy_agent_keys: dict[str, str] = Field(default_factory=lambda: dict(_LEGACY_AGENT_KEYS))
     upgraded_agent_keys: tuple[str, ...] = _UPGRADED_AGENT_KEYS
+    review_rule_keys: ReviewRuleKeysConfig = ReviewRuleKeysConfig()
+    # The first Kiro CLI that runs each hook trigger (hook-min-version).
+    hook_trigger_min_cli: dict[str, str] = Field(
+        default_factory=lambda: dict(_HOOK_TRIGGER_MIN_CLI)
+    )
 
-
-_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+    @field_validator("hook_trigger_min_cli")
+    @classmethod
+    def _trigger_versions(cls, value: dict[str, str]) -> dict[str, str]:
+        for trigger, version in value.items():
+            if not _VERSION_RE.match(version):
+                msg = f"hook_trigger_min_cli.{trigger}: a version is MAJOR.MINOR.PATCH"
+                raise ValueError(msg)
+        return value
 
 
 class KiroConfig(_Strict):
@@ -284,8 +318,10 @@ class KiroConfig(_Strict):
 
     min_cli_version: str = "3.1.0"
     min_ide_version: str = "1.4.86"
+    # The newest Kiro CLI release this steersync release was checked against.
+    verified_cli_version: str = "3.8.1"
 
-    @field_validator("min_cli_version", "min_ide_version")
+    @field_validator("min_cli_version", "min_ide_version", "verified_cli_version")
     @classmethod
     def _version(cls, value: str) -> str:
         if not _VERSION_RE.match(value):
@@ -609,6 +645,9 @@ class FleetConfig(_Strict):
 class HookConfig(_Strict):
     strict: bool = False
     timeout_seconds: int = Field(default=60, ge=5, le=3600)
+    # The Kiro session hook prints at most this much (Kiro CLI 3.6 passes only the start
+    # of longer hook output to the agent).
+    max_output_chars: int = Field(default=3000, ge=200, le=100_000)
 
 
 class LoggingConfig(_Strict):

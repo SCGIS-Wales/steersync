@@ -36,6 +36,12 @@
       "rule": "hook-legacy-file",
       "severity": "error",
       "line": null
+    },
+    {
+      "path": "tests.json",
+      "rule": "hook-min-version",
+      "severity": "warning",
+      "line": null
     }
   ]
 }

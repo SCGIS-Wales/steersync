@@ -11,6 +11,7 @@ Trigger = Literal[
     "PreToolUse",
     "PostToolUse",
     "PermissionRequest",
+    "SubagentStop",
     "PreCompact",
     "PostCompact",
     "UserPromptSubmit",

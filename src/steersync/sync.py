@@ -226,6 +226,7 @@ def _lint_collection(
         config.lint,
         workspace_root,
         profile=collection.lint,
+        min_cli_version=config.kiro.min_cli_version,
     )
 
 

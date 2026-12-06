@@ -28,7 +28,9 @@ in a repository) with a `SessionStart` trigger that runs
 `steersync pull --quiet --best-effort` through
 `uvx --quiet --python ">=3.14" --from "steersync==<version>"`, so it never depends on which
 `steersync` comes first on Kiro's `PATH`. Run `steersync setup --yes` again after upgrading
-to move the pin. Field reports say Kiro hooks
+to move the pin. The hook prints at most `hook.max_output_chars` (3,000) characters and
+says so when it cuts its output, because Kiro CLI 3.6 and later pass only the start of
+longer hook output to the agent. Field reports say Kiro hooks
 fire only in headless runs or with a custom agent active, so treat them as a convenience and
 keep the git hook as the dependable trigger.
 
@@ -49,6 +51,44 @@ once a day) check `kiro-cli --version`, `chat.agentEngine` and your agent files:
 
 The probes never start a chat, so they use no Kiro credits, and the check never fails a
 sync. Set `STEERSYNC_NO_KIRO_CHECK=1` to silence the session hook notice.
+
+Each release is checked against the newest Kiro CLI at the time, `kiro.verified_cli_version`
+(3.8.1). A newer kiro-cli is never a problem: `steersync doctor --kiro` adds one line of
+information, and the JSON report and the `kiro_check` tool carry `newer_than_verified`.
+
+```text
+steersync 0.12.0 was checked against Kiro CLI 3.8.1; you run 3.9.0. Newer Kiro features may not be linted yet.
+```
+
+### Kiro CLI releases and what steersync does
+
+| Kiro CLI | Change | steersync |
+|---|---|---|
+| 3.2.0 | MCP sign in works without an `oauth` block. | No change: `oauth` is already optional. |
+| 3.3.0 | `compaction.autoCompactionThreshold`, also in a workspace `cli.json`. | The `cli-settings` collection accepts it. |
+| 3.4.0 | `PermissionRequest` hook; `PreToolUse` may return `updatedInput`. | The trigger is known; `hook-min-version` warns when `kiro.min_cli_version` is older. |
+| 3.5.0 | `auth.portalUrl`, `kiro-cli mcp idp setup`. | `auth.portalUrl` is global only, so a workspace `cli.json` may not set it. |
+| 3.6.0 | `SubagentStop` hook; hook output over 3,000 characters is saved to a file. | `SubagentStop` is a trigger with a minimum version; the session hook output is bounded. |
+| 3.7.0 | `UserPromptSubmit` can block; MCP servers can serve skills. | Nothing to lint. Central skills are not served over MCP. |
+| 3.8.0 | Memories sync across devices. | Memories are never synced by steersync. |
+| 3.8.1 | Kiro reviewer (Preview): `REVIEW.md`, `REVIEW_RULES.yaml`. | The opt in `review` collection. |
+
+### Kiro reviewer files
+
+Kiro reviewer (Preview, Kiro CLI 3.8.1) reads guidance from `REVIEW.md` and rules from
+`REVIEW_RULES.yaml` at the repository root. To share them through the central repository,
+switch the collection on:
+
+```yaml
+collections:
+  review:
+    enabled: true
+```
+
+The `review` lint profile checks the size limit (128 KB), the shape of
+`REVIEW_RULES.yaml` and its keys (see [validation](validation.md)). After a pull that
+changes either file, steersync reminds you to commit them: Kiro reads them from the point
+where a branch split from its base, so they apply after they merge.
 
 **MCP server.** `steersync setup` registers the server in `~/.kiro/settings/mcp.json`
 (`steersync init --kiro` in a repository's `.kiro/settings/mcp.json`)

@@ -2,5 +2,8 @@
   "chat.defaultAgent": "reviewer",
   "chat": {
     "agentEngine": "v3"
+  },
+  "compaction": {
+    "autoCompactionThreshold": 80
   }
 }

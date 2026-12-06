@@ -15,6 +15,7 @@ from steersync import (
     cli_fix,
     gitlab,
     gitops,
+    hook_output,
     hooks,
     kiro_version,
     lint_output,
@@ -139,6 +140,8 @@ def pull(
     if pull_quiet:
         # The Kiro SessionStart hook runs `steersync pull --quiet --best-effort` (via uvx).
         ctx.find_root().params["quiet"] = True
+    if best_effort:
+        ctx.with_resource(hook_output.bounded(ctx))
     try:
         config, root = _bootstrap(ctx, propagate=True)
     except SteersyncError as exc:
@@ -147,6 +150,7 @@ def pull(
     quiet = bool(ctx.find_root().params.get("quiet"))
     registry.register(os.environ, root, "command")
     if best_effort:
+        hook_output.set_limit(ctx, config.hook.max_output_chars)
         config = _hook_budget(config)
         _maybe_check_kiro(config, root)
     try:
@@ -198,6 +202,8 @@ def pull(
     )
     _echo(f"{verb} {result.change_count} change(s) from {source}", quiet=quiet)
     if not dry_run and (note := knowledge_reminder(result)):
+        _echo(note, err=True)
+    if not dry_run and (note := review_reminder(result)):
         _echo(note, err=True)
     if result.conflicts:
         _echo(
@@ -331,6 +337,16 @@ def knowledge_reminder(result: sync.PullResult) -> str | None:
         return None
     folder = changed[0].target_dir.name
     return f"{folder}/ changed. In Kiro run /knowledge update and wait for it to finish."
+
+
+def review_reminder(result: sync.PullResult) -> str | None:
+    """Kiro reviewer reads REVIEW files from the merge base, so a pulled change needs a commit."""
+    if not any(r.collection == "review" and (r.written or r.plan.delete) for r in result.results):
+        return None
+    return (
+        "REVIEW files changed: commit them. Kiro reads them from the point where a branch "
+        "split from its base, so they apply after they merge."
+    )
 
 
 def _maybe_check_kiro(config: Config, root: Path | None) -> None:
@@ -613,6 +629,7 @@ def _lint_report(
                 root,
                 profile=collection.lint,
                 spec=FileSpec(collection.include, collection.exclude, collection.max_depth),
+                min_cli_version=config.kiro.min_cli_version,
             )
         )
     if not collections:
@@ -665,6 +682,7 @@ def _lint_explicit_paths(
                 root,
                 profile=_profile(profile or (chosen.lint if chosen else "steering")),
                 spec=FileSpec(chosen.include, chosen.exclude, chosen.max_depth) if chosen else None,
+                min_cli_version=config.kiro.min_cli_version,
             )
         )
     return merge_reports(reports)
@@ -1081,6 +1099,7 @@ def _kiro_status(config: Config, root: Path | None) -> kiro_version.KiroStatus:
         os.environ,
         min_cli_version=config.kiro.min_cli_version,
         min_ide_version=config.kiro.min_ide_version,
+        verified_cli_version=config.kiro.verified_cli_version,
         legacy_keys=config.lint.legacy_agent_keys,
         upgraded_keys=config.lint.upgraded_agent_keys,
         agent_dirs=_agent_dirs(config, root),
@@ -1104,6 +1123,12 @@ def _kiro_lines(status: kiro_version.KiroStatus) -> list[str]:
             "`kiro-cli settings chat.enableWorkflows true`"
         )
     lines.extend(f"legacy agent: {path}" for path in status.legacy_agents)
+    if status.newer_than_verified:
+        lines.append(
+            f"steersync {__version__} was checked against Kiro CLI "
+            f"{status.verified_cli_version}; you run {status.cli_version}. "
+            "Newer Kiro features may not be linted yet."
+        )
     lines.append("kiro: supported" if status.supported else "kiro: below the supported baseline")
     return lines
 

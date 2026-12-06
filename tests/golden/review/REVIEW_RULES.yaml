@@ -1,0 +1,13 @@
+default-rule:
+  confidence-threshold: 7
+custom-rules:
+  - id: no-print
+    rule: Use the logger, not print, in library code.
+    blocking: true
+    file-patterns: ["src/**/*.py"]
+  - id: changelog
+    rule: A change under src/ adds a line to CHANGELOG.md.
+file-exclusions:
+  use-defaults: true
+  exclude: ["docs/examples/**"]
+  include: []

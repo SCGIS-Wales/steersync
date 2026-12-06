@@ -49,6 +49,8 @@ class KiroStatus:
     engine_source: EngineSource
     min_cli_version: str
     min_ide_version: str
+    # The newest Kiro CLI this steersync release was checked against (kiro.verified_cli_version).
+    verified_cli_version: str
     # chat.enableWorkflows: workflow recipes (.kiro/workflows) load only when it is on.
     workflows_enabled: bool | None = None
     legacy_agents: tuple[str, ...] = ()
@@ -58,12 +60,23 @@ class KiroStatus:
     def supported(self) -> bool:
         return not self.problems
 
+    @property
+    def newer_than_verified(self) -> bool:
+        """True when kiro-cli is newer than the release steersync was checked against.
+
+        Information only: it is never a problem and never changes an exit code.
+        """
+        installed = parse_version(self.cli_version or "")
+        verified = parse_version(self.verified_cli_version)
+        return installed is not None and verified is not None and installed > verified
+
     def to_dict(self) -> dict[str, Any]:
         return {
             **asdict(self),
             "legacy_agents": list(self.legacy_agents),
             "problems": list(self.problems),
             "supported": self.supported,
+            "newer_than_verified": self.newer_than_verified,
             "message": None if self.supported else problem_text(self),
         }
 
@@ -177,6 +190,7 @@ def detect(
     *,
     min_cli_version: str,
     min_ide_version: str,
+    verified_cli_version: str,
     legacy_keys: Mapping[str, str],
     upgraded_keys: Sequence[str] = (),
     agent_dirs: Iterable[Path] = (),
@@ -205,6 +219,7 @@ def detect(
         engine_source=source,
         min_cli_version=min_cli_version,
         min_ide_version=min_ide_version,
+        verified_cli_version=verified_cli_version,
         workflows_enabled=workflows_value if isinstance(workflows_value, bool) else None,
         legacy_agents=find_legacy_agents(dict.fromkeys(dirs), legacy_keys, upgraded_keys),
     )

@@ -3,9 +3,10 @@
 Each collection selects a lint profile. ``steering`` applies every Kiro front matter
 rule, ``skill`` validates ``SKILL.md`` metadata, ``hooks``, ``agent``, ``settings`` and
 ``workflow`` check the shapes Kiro expects (see :mod:`steersync.kiro_rules`),
-``kiroignore`` checks gitignore syntax, ``json`` and ``markdown`` check syntax and style,
-and ``generic`` only enforces size limits and secret scanning. Profiles are looked up in
-:data:`PROFILES`, so a new kind of content is one function and one table entry.
+``kiroignore`` checks gitignore syntax, ``review`` the Kiro reviewer files, ``json`` and
+``markdown`` check syntax and style, and ``generic`` only enforces size limits and secret
+scanning. Profiles are looked up in :data:`PROFILES`, so a new kind of content is one
+function and one table entry.
 """
 
 import json
@@ -17,7 +18,7 @@ from typing import Any, Literal, NamedTuple
 import yaml
 
 from steersync import fm_rules, kiro_rules, kn_rules, practices, refs
-from steersync.config import LintConfig, LintProfile
+from steersync.config import KiroConfig, LintConfig, LintProfile
 from steersync.kiro_rules import HOOK_TRIGGERS
 from steersync.steering import (
     FILE_REFERENCE_RE,
@@ -29,6 +30,8 @@ from steersync.steering import (
 )
 
 Severity = Literal["error", "warning", "info"]
+# Callers pass config.kiro.min_cli_version; this default is the packaged one.
+DEFAULT_MIN_CLI_VERSION = KiroConfig().min_cli_version
 
 
 class LintContext(NamedTuple):
@@ -37,6 +40,8 @@ class LintContext(NamedTuple):
     workspace_root: Path | None = None
     # On disk directory of the collection, when the snapshot came from one.
     directory: Path | None = None
+    # kiro.min_cli_version: hooks whose trigger needs a newer Kiro CLI are flagged.
+    min_cli_version: str = DEFAULT_MIN_CLI_VERSION
 
 
 _H1_RE = re.compile(r"^#\s+\S", re.MULTILINE)
@@ -475,10 +480,31 @@ def _profile_hooks(
     findings.extend(syntax)
     if not syntax:
         findings.extend(_issues(doc, kiro_rules.hook_file_issues(data)))
+        findings.extend(_hook_version_findings(doc, data, config, ctx))
     if config.practices:
         findings.extend(_warnings(practices.hook_findings(doc, data, _limits(config))))
     findings.extend(_secret_findings(doc, config))
     return findings
+
+
+def _hook_version_findings(
+    doc: SteeringDocument, data: object, config: LintConfig, ctx: LintContext
+) -> list[LintFinding]:
+    """hook-min-version for every hook in a hook file or inline in an agent."""
+    hooks = data.get("hooks") if isinstance(data, Mapping) else None
+    if not isinstance(hooks, list):
+        return []
+    return [
+        finding
+        for index, hook in enumerate(hooks)
+        if isinstance(hook, Mapping)
+        for finding in _issues(
+            doc,
+            kiro_rules.hook_min_version_issues(
+                hook, f"hooks[{index}]", config.hook_trigger_min_cli, ctx.min_cli_version
+            ),
+        )
+    ]
 
 
 def _profile_agent(
@@ -513,6 +539,7 @@ def _profile_agent(
                     )
                 )
             findings.extend(_issues(doc, _agent_rules(data, config, markdown=False)))
+            findings.extend(_hook_version_findings(doc, data, config, ctx))
             findings.extend(_resource_budget(doc, data, config, ctx))
             findings.extend(_knowledge_sources(doc, data, ctx))
     findings.extend(_secret_findings(doc, config))
@@ -613,6 +640,7 @@ def _profile_markdown_agent(
         and PurePosixPath(doc.relative_path).parent == PurePosixPath()
     ):
         findings.extend(_issues(doc, _agent_rules(fm.metadata, config, markdown=True)))
+        findings.extend(_hook_version_findings(doc, fm.metadata, config, ctx))
         if config.practices:
             findings.extend(_warnings(practices.agent_findings(doc, fm.metadata, ctx.directory)))
     return findings
@@ -657,6 +685,48 @@ def _profile_kiroignore(
         return findings
     root_file = doc.relative_path in {".kiroignore", "kiroignore"}
     findings.extend(_issues(doc, kiro_rules.kiroignore_issues(doc.text, root_file=root_file)))
+    findings.extend(_secret_findings(doc, config))
+    return findings
+
+
+_REVIEW_RULES = "REVIEW_RULES.yaml"
+
+
+def _profile_review(
+    doc: SteeringDocument, config: LintConfig, ctx: LintContext
+) -> list[LintFinding]:
+    """Kiro reviewer files: REVIEW.md is markdown, REVIEW_RULES.yaml a mapping of rules."""
+    name = PurePosixPath(doc.relative_path).name
+    if name == _REVIEW_RULES:
+        findings = _review_rules_findings(doc, config)
+    elif name.lower().endswith(".md"):
+        findings = _profile_markdown(doc, config, ctx)
+    else:
+        return _profile_generic(doc, config, ctx)
+    limit = config.kiro_limits.review_file_bytes
+    if len(doc.raw) > limit:
+        findings.append(
+            LintFinding(
+                doc.relative_path,
+                "review-size",
+                "error",
+                f"{len(doc.raw)} bytes; Kiro reviewer reads at most {limit}",
+            )
+        )
+    return findings
+
+
+def _review_rules_findings(doc: SteeringDocument, config: LintConfig) -> list[LintFinding]:
+    findings = _text_findings(doc)
+    if findings or doc.text is None:
+        return findings
+    try:
+        data = yaml.safe_load(doc.text)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        line = mark.line + 1 if mark is not None else None
+        return [LintFinding(doc.relative_path, "yaml-syntax", "error", str(exc), line)]
+    findings.extend(_issues(doc, kiro_rules.review_rules_issues(data, config.review_rule_keys)))
     findings.extend(_secret_findings(doc, config))
     return findings
 
@@ -806,6 +876,7 @@ PROFILES: dict[str, Profile] = {
     "prompt": _profile_prompt,
     "workflow": _profile_workflow,
     "kiroignore": _profile_kiroignore,
+    "review": _profile_review,
     "json": _profile_json,
     "generic": _profile_generic,
 }
@@ -818,9 +889,11 @@ def lint_document(
     *,
     profile: LintProfile = "steering",
     directory: Path | None = None,
+    min_cli_version: str = DEFAULT_MIN_CLI_VERSION,
 ) -> list[LintFinding]:
     """Lint one document with the given profile and return its findings."""
-    findings = PROFILES[profile](doc, config, LintContext(workspace_root, directory))
+    context = LintContext(workspace_root, directory, min_cli_version)
+    findings = PROFILES[profile](doc, config, context)
     return list(dict.fromkeys(findings))
 
 
@@ -832,6 +905,7 @@ def lint_snapshot(
     profile: LintProfile = "steering",
     directory: Path | None = None,
     collection_level: bool = True,
+    min_cli_version: str = DEFAULT_MIN_CLI_VERSION,
 ) -> LintReport:
     """Lint an in memory snapshot, including the practices that span the collection.
 
@@ -847,6 +921,7 @@ def lint_snapshot(
                 workspace_root,
                 profile=profile,
                 directory=directory,
+                min_cli_version=min_cli_version,
             )
         )
     if collection_level:
@@ -861,6 +936,7 @@ def lint_paths(
     *,
     profile: LintProfile = "steering",
     spec: FileSpec | None = None,
+    min_cli_version: str = DEFAULT_MIN_CLI_VERSION,
 ) -> LintReport:
     """Lint files or directories on disk. Directories are expanded with ``spec``.
 
@@ -888,6 +964,7 @@ def lint_paths(
                 profile=profile,
                 directory=path,
                 collection_level=spec is not None,
+                min_cli_version=min_cli_version,
             )
             findings.extend(prefix_report(report, _label(path, workspace_root)).findings)
             checked += report.checked
@@ -899,6 +976,7 @@ def lint_paths(
                     workspace_root,
                     profile=profile,
                     directory=path.parent,
+                    min_cli_version=min_cli_version,
                 )
             )
             checked += 1

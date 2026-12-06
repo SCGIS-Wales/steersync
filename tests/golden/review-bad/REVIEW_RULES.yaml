@@ -1,0 +1,10 @@
+default-rule:
+  threshold: 7
+custom-rules:
+  - id: no-print
+    rule: Use the logger, not print.
+    severity: high
+  - "a rule must be an object"
+file-exclusions:
+  paths: ["docs/**"]
+reviewers: [jdoe]

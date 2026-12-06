@@ -90,7 +90,7 @@ paths:
 #
 # include and exclude are glob patterns relative to the collection directory
 # (** spans directories). lint selects the validation profile: steering, markdown,
-# skill, agent, hooks, settings, prompt, workflow, kiroignore, json or generic. Set
+# skill, agent, hooks, settings, prompt, workflow, kiroignore, review, json or generic. Set
 # enabled: false to switch a collection off, or add a new key to sync something
 # else. Hidden directories are never synced; a hidden file is synced only when an
 # include pattern names it literally (**/.kiroignore). Collections may share a
@@ -211,6 +211,17 @@ collections:
     exclude: *workspace_wide_exclude
     lint: kiroignore
     git_exclude: false
+  review:
+    # Opt in while Kiro reviewer is a preview (Kiro CLI 3.8.1). Kiro reads both files from
+    # the repository root, at the point where a branch split from its base.
+    enabled: false
+    description: Kiro reviewer guidance (REVIEW.md) and rules (REVIEW_RULES.yaml) at the repository root
+    workspace_path: .
+    global_path: null
+    central_dir: review
+    include: ["REVIEW.md", "REVIEW_RULES.yaml"]
+    lint: review
+    git_exclude: false
 
 # Never synced, by design: ~/.kiro/workspace-roots/** and permissions.yaml (Kiro keeps
 # workspace permissions per user so a cloned repository cannot inject rules),
@@ -241,6 +252,9 @@ fleet:
 kiro:
   min_cli_version: "3.1.0"   # documented file:// resource limits start here
   min_ide_version: "1.4.86"
+  # The newest kiro-cli this release was checked against. A newer one is reported by
+  # `steersync doctor --kiro` as information: newer Kiro features may not be linted yet.
+  verified_cli_version: "3.8.1"
 
 sync:
   # Delete locally managed files that disappeared from the central repository.
@@ -358,6 +372,15 @@ lint:
     agent_file_resources_chars: 100000
     file_chars_truncate: 50000
     file_bytes_skip: 1048576
+    # Kiro reviewer reads REVIEW.md and REVIEW_RULES.yaml up to this size (review-size).
+    review_file_bytes: 131072
+  # Keys of REVIEW_RULES.yaml; any other key is a review-unknown-key warning (Kiro rejects
+  # an unknown rule field with UNSUPPORTED_RULE_FIELD).
+  review_rule_keys:
+    top: [default-rule, custom-rules, file-exclusions]
+    default_rule: [confidence-threshold]
+    custom_rule: [id, rule, blocking, file-patterns]
+    file_exclusions: [use-defaults, exclude, include]
   # Top level keys of a Kiro V3 agent. Any other key is an error in a JSON agent and a
   # warning in a Markdown agent's front matter.
   agent_fields: [name, description, prompt, model, tools, excludedTools, permissions,
@@ -371,6 +394,13 @@ lint:
   # Keys /upgrade-agent (Kiro CLI 3.5) keeps or adds next to "permissions" in an upgraded
   # agent: accepted there, and legacy only in an agent without "permissions".
   upgraded_agent_keys: [allowedTools, toolsSettings, kiroUpgrade]
+  # The first Kiro CLI release that runs each hook trigger. A hook whose trigger needs a
+  # newer release than kiro.min_cli_version gets a hook-min-version warning.
+  hook_trigger_min_cli:
+    PreCompact: "3.1.0"
+    PostCompact: "3.1.0"
+    PermissionRequest: "3.4.0"
+    SubagentStop: "3.6.0"
   forbidden_patterns:
     - id: aws-access-key
       pattern: "(?<![A-Z0-9])(AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])"
@@ -397,6 +427,9 @@ hook:
   # Per git call timeout while running from a hook, so a slow server never
   # stalls the developer's push for long.
   timeout_seconds: 60
+  # The Kiro session hook (pull --quiet --best-effort) prints at most this many characters.
+  # Kiro CLI 3.6 and later pass only the start of longer hook output to the agent.
+  max_output_chars: 3000
 
 logging:
   level: INFO

@@ -154,3 +154,63 @@ def test_lint_explicit_paths_outside_the_workspace(
     assert {f["rule"] for f in data["findings"]} == {"agent-legacy-key"}
     single = runner.invoke(main, ["lint", "--json", str(outside / "old.json")])
     assert json.loads(single.stdout)["checked"] == 1
+
+
+# --- Kiro reviewer (CLI 3.8.1): REVIEW.md and REVIEW_RULES.yaml ----------------------
+
+REVIEW_RULES = """\
+default-rule:
+  confidence-threshold: 7
+custom-rules:
+  - id: no-print
+    rule: Use the logger, not print.
+    blocking: true
+    file-patterns: ["src/**/*.py"]
+"""
+
+
+def test_review_collection_is_off_by_default(config: Config) -> None:
+    review = config.collections["review"]
+    assert not review.enabled
+    assert review.workspace_path == "."
+    assert review.global_path is None
+    assert review.literal_file_names() == frozenset({"REVIEW.md", "REVIEW_RULES.yaml"})
+    assert not review.git_exclude
+
+
+def test_review_collection_round_trip(
+    config_file: Path, env: dict[str, str], project: Path, central_commit: CentralCommit
+) -> None:
+    from steersync.cli import review_reminder
+
+    text = config_file.read_text(encoding="utf-8")
+    config_file.write_text(f"{text}collections:\n  review:\n    enabled: true\n", encoding="utf-8")
+    config = load_config(env=env, explicit=config_file)
+
+    def seed_review(work: Path) -> None:
+        review = central_project(work, "review")
+        review.mkdir(parents=True)
+        (review / "REVIEW.md").write_text("# Review\n\nCheck error handling.\n", encoding="utf-8")
+        (review / "REVIEW_RULES.yaml").write_text(REVIEW_RULES, encoding="utf-8")
+
+    central_commit(seed_review, "seed review files")
+    (project / "docs").mkdir()
+    (project / "docs" / "REVIEW.md").write_text("# Not at the root\n", encoding="utf-8")
+    result = sync.pull(config, workspace_root=project, env=env)
+    by_key = {(r.scope, r.collection): r for r in result.results}
+    assert by_key["workspace", "review"].plan.add == ("REVIEW.md", "REVIEW_RULES.yaml")
+    assert (project / "REVIEW_RULES.yaml").read_text(encoding="utf-8") == REVIEW_RULES
+    assert by_key["workspace", "review"].lint.findings == ()
+    assert review_reminder(result) == (
+        "REVIEW files changed: commit them. Kiro reads them from the point where a branch "
+        "split from its base, so they apply after they merge."
+    )
+
+    again = sync.pull(config, workspace_root=project, env=env)
+    assert review_reminder(again) is None
+
+    (project / "REVIEW.md").write_text("# Review\n\nCheck error handling and logging.\n")
+    pushed = sync.push(config, workspace_root=project, env=env, dry_run=True)
+    assert pushed.plan is not None
+    assert pushed.plan.update == ("review/REVIEW.md",)
+    assert not any("docs" in path for path in (*pushed.plan.add, *pushed.plan.update))

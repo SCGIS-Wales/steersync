@@ -151,6 +151,12 @@ class KiroReport(_Report):
     engine_source: Literal["kiro-cli", "settings-file", "default", "unknown"]
     min_cli_version: str = Field(description="Oldest supported kiro-cli (kiro.min_cli_version)")
     min_ide_version: str = Field(description="Oldest supported Kiro IDE (kiro.min_ide_version)")
+    verified_cli_version: str = Field(
+        description="Newest kiro-cli this steersync was checked against (kiro.verified_cli_version)"
+    )
+    newer_than_verified: bool = Field(
+        description="True when kiro-cli is newer than verified_cli_version; information only"
+    )
     workflows_enabled: bool | None = Field(
         description="chat.enableWorkflows; synced workflow recipes load only when true"
     )
@@ -306,6 +312,7 @@ def validate(cwd: str | None = None, *, collections: list[str] | None = None) ->
                 workspace,
                 profile=collection.lint,
                 spec=FileSpec(collection.include, collection.exclude, collection.max_depth),
+                min_cli_version=config.kiro.min_cli_version,
             )
         )
     if not collections:
@@ -361,6 +368,7 @@ def _kiro(config: Config | None, root: Path | None) -> KiroReport:
         os.environ,
         min_cli_version=settings.kiro.min_cli_version,
         min_ide_version=settings.kiro.min_ide_version,
+        verified_cli_version=settings.kiro.verified_cli_version,
         legacy_keys=settings.lint.legacy_agent_keys,
         upgraded_keys=settings.lint.upgraded_agent_keys,
         agent_dirs=_agent_dirs(config, root),
