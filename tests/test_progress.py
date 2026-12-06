@@ -47,6 +47,7 @@ def test_transfer_fraction_folds_stages() -> None:
     assert transfer_fraction("Counting objects", 0.5, "receive") == pytest.approx(0.1)
     assert transfer_fraction("Compressing objects", 1.0, "receive") == pytest.approx(0.2)
     assert transfer_fraction("Receiving objects", 0.5, "receive") == pytest.approx(0.55)
+    assert transfer_fraction("Unpacking objects", 1.0, "receive") == pytest.approx(0.9)
     assert transfer_fraction("Resolving deltas", 1.0, "receive") == pytest.approx(1.0)
     assert transfer_fraction("Enumerating objects", 0.5, "send") is None
     assert transfer_fraction("Receiving objects", 0.5, "send") is None

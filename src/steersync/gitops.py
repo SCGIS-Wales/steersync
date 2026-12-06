@@ -5,23 +5,29 @@ disabled so hooks and MCP servers fail fast instead of hanging.
 """
 
 import base64
+import codecs
 import getpass
+import io
+import locale
 import logging
 import os
+import queue
 import re
 import shutil
 import signal
 import stat
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import IO, NamedTuple, cast
 from urllib.parse import urlsplit
 
 from steersync.config import Config, GitLabConfig, validate_remote_url
 from steersync.errors import GitError
 from steersync.logging_utils import redact
+from steersync.progress import parse_git_progress
 from steersync.retry import RetryEvent, RetryPolicy, backoff_delay
 
 log = logging.getLogger(__name__)
@@ -40,6 +46,15 @@ _TRANSIENT_RE = re.compile(
     r"|connection to \S+ port \d+ timed out|no route to host|network is unreachable",
     re.IGNORECASE | re.MULTILINE,
 )
+# How long to wait for the output readers after the process ended or was killed.
+_READER_JOIN_SECONDS = 5.0
+_CHUNK = 4096
+# How often the waiting thread looks at the clock while no progress arrives.
+_POLL_SECONDS = 0.1
+
+# (stage, fraction) for every progress line git prints while it runs.
+GitProgress = Callable[[str, float], None]
+
 # A server that does not support push options drops the connection, so git also prints
 # "the remote end hung up"; that rejection is permanent and must not be retried.
 _PERMANENT_RE = re.compile(r"push options", re.IGNORECASE)
@@ -111,13 +126,27 @@ def _execute(
     input: str | None,  # noqa: A002 - mirrors subprocess.run
     stdin: int | None,
     timeout: float,
+    on_progress: GitProgress | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``command`` like ``subprocess.run``, but end its whole process group on timeout.
 
     git starts ssh (and credential helpers) as children; killing only git leaves them
     behind, holding the connection open. On POSIX the command runs in its own session so
     the group can be killed; on Windows the git process is killed.
+
+    With ``on_progress`` standard error is read while the process runs and every progress
+    line git prints is reported; the complete output is still returned.
     """
+    if on_progress is not None:
+        return _execute_streaming(
+            command,
+            cwd=cwd,
+            env=env,
+            input=input,
+            stdin=stdin,
+            timeout=timeout,
+            on_progress=on_progress,
+        )
     posix = os.name == "posix"
     with subprocess.Popen(  # nosec B603 - argument list, no shell
         list(command),
@@ -138,7 +167,152 @@ def _execute(
     return subprocess.CompletedProcess(list(command), process.returncode, stdout, stderr)
 
 
-def _kill_group(process: subprocess.Popen[str], *, posix: bool) -> None:
+def split_progress(buffer: str) -> tuple[list[str], str]:
+    """Split git's standard error into complete lines and the unfinished rest.
+
+    git redraws a progress line by ending it with a carriage return, so a line ends at
+    either ``\r`` or ``\n``. Empty lines are dropped.
+    """
+    pieces = re.split(r"[\r\n]", buffer)
+    rest = pieces.pop()
+    return [piece for piece in pieces if piece], rest
+
+
+def _universal(text: str) -> str:
+    """Line endings as ``text=True`` reads them."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _decoder() -> codecs.IncrementalDecoder:
+    return codecs.getincrementaldecoder(locale.getpreferredencoding(False))(errors="replace")
+
+
+def _drain(stream: IO[bytes], sink: list[str]) -> None:
+    decoder = _decoder()
+    while chunk := stream.read(_CHUNK):
+        sink.append(decoder.decode(chunk))
+    sink.append(decoder.decode(b"", final=True))
+
+
+_Progress = tuple[str, float] | None  # None: standard error closed
+
+
+def _stream_progress(
+    stream: io.BufferedReader, sink: list[str], events: queue.SimpleQueue[_Progress]
+) -> None:
+    """Read standard error as it comes; queue every progress line, then ``None``."""
+    decoder = _decoder()
+    pending = ""
+    try:
+        while True:
+            chunk = stream.read1(_CHUNK)  # whatever is there, without waiting for a full chunk
+            text = decoder.decode(chunk, final=not chunk)
+            sink.append(text)
+            lines, pending = split_progress(pending + text)
+            for line in [*lines, *([pending] if not chunk and pending else [])]:
+                parsed = parse_git_progress(line)
+                if parsed is not None:
+                    events.put(parsed)
+            if not chunk:
+                break
+    finally:
+        events.put(None)
+
+
+def _deliver(progress: tuple[str, float], on_progress: GitProgress) -> None:
+    try:
+        on_progress(*progress)
+    except Exception:  # a display must never break git
+        log.debug("progress callback failed", exc_info=True)
+
+
+def _pump(events: queue.SimpleQueue[_Progress], deadline: float, on_progress: GitProgress) -> bool:
+    """Deliver progress until standard error closes; False when the deadline passed first."""
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            event = events.get(timeout=min(remaining, _POLL_SECONDS))
+        except queue.Empty:
+            continue
+        if event is None:
+            return True
+        _deliver(event, on_progress)
+    return False
+
+
+def _wait_until(process: subprocess.Popen[bytes], deadline: float) -> bool:
+    try:
+        process.wait(timeout=max(deadline - time.monotonic(), 0.001))
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _execute_streaming(
+    command: Sequence[str],
+    *,
+    cwd: Path | None,
+    env: Mapping[str, str],
+    input: str | None,  # noqa: A002 - mirrors subprocess.run
+    stdin: int | None,
+    timeout: float,
+    on_progress: GitProgress,
+) -> subprocess.CompletedProcess[str]:
+    """:func:`_execute` with standard error read line by line while git runs.
+
+    One thread drains standard output and one reads standard error, so neither pipe fills
+    up. The progress lines come back through a queue, so ``on_progress`` runs on the
+    calling thread, which also keeps the timeout and ends the process group on expiry.
+    Plain blocking reads on pipes work the same on POSIX and Windows.
+    """
+    posix = os.name == "posix"
+    deadline = time.monotonic() + timeout
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+    events: queue.SimpleQueue[_Progress] = queue.SimpleQueue()
+    with subprocess.Popen(  # nosec B603 - argument list, no shell
+        list(command),
+        cwd=cwd,
+        env=dict(env),
+        stdin=subprocess.PIPE if input is not None else stdin,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=posix,
+    ) as process:
+        readers = [
+            threading.Thread(target=_drain, args=(process.stdout, stdout_parts), daemon=True),
+            threading.Thread(
+                target=_stream_progress,
+                args=(cast(io.BufferedReader, process.stderr), stderr_parts, events),
+                daemon=True,
+            ),
+        ]
+        for reader in readers:
+            reader.start()
+        if input is not None and process.stdin is not None:
+            try:
+                process.stdin.write(input.encode(locale.getpreferredencoding(False)))
+                process.stdin.close()
+            except BrokenPipeError:  # pragma: no cover - git exited before reading
+                pass
+        try:
+            finished = _pump(events, deadline, on_progress) and _wait_until(process, deadline)
+            if not finished:
+                _kill_group(process, posix=posix)
+                process.wait()
+        finally:
+            for reader in readers:
+                reader.join(_READER_JOIN_SECONDS)
+    if not finished:
+        raise subprocess.TimeoutExpired(list(command), timeout)
+    return subprocess.CompletedProcess(
+        list(command),
+        process.returncode,
+        _universal("".join(stdout_parts)),
+        _universal("".join(stderr_parts)),
+    )
+
+
+def _kill_group(process: subprocess.Popen[str] | subprocess.Popen[bytes], *, posix: bool) -> None:
     if posix:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -335,6 +509,7 @@ def run_git(
     stdin: str | None = None,
     retries: int = 0,
     on_retry: Callable[[RetryEvent], None] | None = None,
+    on_progress: GitProgress | None = None,
 ) -> GitResult:
     """Run git with hardened defaults and return its output.
 
@@ -342,7 +517,8 @@ def run_git(
     (including timeouts) with exponential backoff. Only idempotent network
     operations should pass a non zero value. Standard input is never inherited:
     when the caller is an MCP stdio server, inheriting it would let git read the
-    protocol stream.
+    protocol stream. ``on_progress`` receives each progress line while git runs; the
+    caller asks git for them with ``--progress``.
     """
     base_env, token_auth = _with_token_auth(config, os.environ if env is None else env)
     command = [
@@ -367,6 +543,7 @@ def run_git(
                 input=stdin,
                 stdin=None if stdin is not None else subprocess.DEVNULL,
                 timeout=timeout or config.git.timeout_seconds,
+                on_progress=on_progress,
             )
         except FileNotFoundError as exc:
             msg = f"git binary not found: {config.git.binary}"
@@ -704,6 +881,7 @@ def ensure_cache_clone(
     url: str,
     cache_dir: Path,
     env: Mapping[str, str] | None = None,
+    on_progress: GitProgress | None = None,
 ) -> Path:
     """Clone the central repository into the cache or refresh an existing clone.
 
@@ -711,13 +889,14 @@ def ensure_cache_clone(
     reset to the remote tip so the cache never carries stale local state. A cache
     that cannot be refreshed for a non transient reason (corruption, an
     interrupted clone, a rewritten default branch) is deleted and cloned again.
+    ``on_progress`` receives git's progress while the clone or fetch runs.
     """
     validate_remote_url(
         url, allowed_hosts=config.remote.allowed_hosts, allow_local=config.remote.allow_local
     )
     if (cache_dir / ".git").is_dir():
         try:
-            _refresh_clone(config, url=url, cache_dir=cache_dir, env=env)
+            _refresh_clone(config, url=url, cache_dir=cache_dir, env=env, on_progress=on_progress)
         except GitError as exc:
             if is_transient(str(exc)):
                 raise
@@ -731,7 +910,7 @@ def ensure_cache_clone(
             config,
             [
                 "clone",
-                "--quiet",
+                _verbosity(on_progress),
                 "--depth",
                 str(config.git.clone_depth),
                 "--single-branch",
@@ -744,6 +923,7 @@ def ensure_cache_clone(
             ],
             env=env,
             retries=config.git.retries,
+            on_progress=on_progress,
         )
     except GitError as exc:
         if "not found in upstream" in str(exc):
@@ -760,8 +940,18 @@ def ensure_cache_clone(
     return cache_dir
 
 
+def _verbosity(on_progress: GitProgress | None) -> str:
+    """``--progress`` when someone listens, ``--quiet`` otherwise."""
+    return "--quiet" if on_progress is None else "--progress"
+
+
 def _refresh_clone(
-    config: Config, *, url: str, cache_dir: Path, env: Mapping[str, str] | None
+    config: Config,
+    *,
+    url: str,
+    cache_dir: Path,
+    env: Mapping[str, str] | None,
+    on_progress: GitProgress | None = None,
 ) -> None:
     branch = config.remote.default_branch
     stored = remote_url(config, cache_dir, env=env)
@@ -771,6 +961,7 @@ def _refresh_clone(
         config,
         [
             "fetch",
+            *([] if on_progress is None else ["--progress"]),
             "--depth",
             str(config.git.clone_depth),
             "--prune",
@@ -781,6 +972,7 @@ def _refresh_clone(
         cwd=cache_dir,
         env=env,
         retries=config.git.retries,
+        on_progress=on_progress,
     )
     _reset_to_remote(config, cache_dir=cache_dir, env=env)
 
@@ -875,29 +1067,40 @@ def push_branch(
     branch: str,
     push_options: Sequence[str],
     env: Mapping[str, str] | None = None,
+    on_progress: GitProgress | None = None,
 ) -> tuple[GitResult, bool]:
     """Push ``branch`` to ``url`` with the given push options.
 
     Servers that do not advertise push options make git fail instead of ignoring
     them, so the push is retried once without options. The second element of the
-    result says whether the options were delivered.
+    result says whether the options were delivered. ``on_progress`` receives git's
+    progress while the push runs.
     """
     refspec = f"refs/heads/{branch}:refs/heads/{branch}"
-    args = ["push", "--quiet", "--no-verify"]
+    args = ["push", _verbosity(on_progress), "--no-verify"]
     for option in push_options:
         args.extend(["--push-option", option])
     args.extend(["--", url, refspec])
-    result = run_git(config, args, cwd=repo, env=env, check=False, retries=config.git.retries)
+    result = run_git(
+        config,
+        args,
+        cwd=repo,
+        env=env,
+        check=False,
+        retries=config.git.retries,
+        on_progress=on_progress,
+    )
     if result.returncode == 0:
         return result, bool(push_options)
     if push_options and "push options" in result.stderr:
         log.warning("remote does not accept push options; pushing without them")
         retry = run_git(
             config,
-            ["push", "--quiet", "--no-verify", "--", url, refspec],
+            ["push", _verbosity(on_progress), "--no-verify", "--", url, refspec],
             cwd=repo,
             env=env,
             retries=config.git.retries,
+            on_progress=on_progress,
         )
         return retry, False
     detail = _explain(

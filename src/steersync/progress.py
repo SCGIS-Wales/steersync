@@ -64,6 +64,8 @@ _STAGES: Mapping[Direction, Mapping[str, tuple[float, float]]] = {
         "Counting objects": (0.0, 0.20),
         "Compressing objects": (0.0, 0.20),
         "Receiving objects": (0.20, 0.90),
+        # A small fetch unpacks loose objects instead of receiving a pack.
+        "Unpacking objects": (0.20, 0.90),
         "Resolving deltas": (0.90, 1.0),
     },
 }
