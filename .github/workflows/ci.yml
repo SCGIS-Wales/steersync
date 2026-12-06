@@ -24,15 +24,21 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+"
   pull_request:
   workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: Release the pull request merged by this commit (set by the docs auto merge)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
-# Pull requests cancel their older runs. Every push to main gets its own group, so a
-# merge is never cancelled or dropped from the queue by the next one: each merged pull
-# request is released, and prepare retries its commit when another release lands first.
+# Pull requests cancel their older runs. Every push to main and every manual run gets its
+# own group, so a merge is never cancelled or dropped from the queue by the next one: each
+# merged pull request is released, and prepare retries its commit when another release
+# lands first.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -43,6 +49,37 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  changes:
+    # A pull request that changes only README.md or docs/ (not docs/examples, which the
+    # build smoke test lints) runs lint alone and is merged by automerge-docs. Pushes to
+    # main and manual runs always run everything, because they release.
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+      - name: Classify the changed files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/files" --jq '.[].filename' > files.txt
+          cat files.txt
+          if [ -s files.txt ] && ! grep -vE '^(README\.md|docs/.*)$' files.txt | grep -q . \
+            && ! grep -qE '^docs/examples/' files.txt; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: Lint and type check
     runs-on: ubuntu-latest
@@ -71,6 +108,8 @@ jobs:
   ty:
     # ty is still beta: report its findings without gating merges or releases.
     name: Type check with ty (advisory)
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -91,6 +130,8 @@ jobs:
 
   test:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25  # Windows runs the suite in about 13 minutes
     strategy:
@@ -140,6 +181,8 @@ jobs:
     # The dependency floors in pyproject.toml are a promise to anyone installing from a
     # package mirror that lags PyPI: run the suite against exactly those versions.
     name: Tests (lowest dependency versions)
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -166,6 +209,8 @@ jobs:
 
   security:
     name: Security scans
+    needs: [changes]
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -296,6 +341,37 @@ jobs:
           uvx --python "${PYTHON_VERSION}" --from "steersync[mcp] @ file://${PWD}/${wheel}" \
             steersync-mcp </dev/null
 
+  automerge-docs:
+    # Merge a pull request that changes only README.md or docs/ once lint passes. A merge
+    # made with the job token starts no push run, so this job starts the release run.
+    # A fork's pull request, a draft, or the no-automerge label is left alone.
+    name: Merge a docs only pull request
+    needs: [changes, lint]
+    if: >-
+      github.event_name == 'pull_request'
+      && needs.changes.outputs.docs_only == 'true'
+      && needs.lint.result == 'success'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && !github.event.pull_request.draft
+      && !contains(github.event.pull_request.labels.*.name, 'no-automerge')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Merge and start the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr merge "${NUMBER}" --squash --match-head-commit "${HEAD_SHA}" --repo "${GITHUB_REPOSITORY}"
+          merge_sha="$(gh pr view "${NUMBER}" --repo "${GITHUB_REPOSITORY}" --json mergeCommit --jq .mergeCommit.oid)"
+          echo "merged #${NUMBER} as ${merge_sha}"
+          gh workflow run ci.yml --ref main --repo "${GITHUB_REPOSITORY}" -f merge_sha="${merge_sha}"
+
   prepare:
     # Pull requests never release. A push to main releases automatically: the job
     # finds the merged pull request, decides the version bump (release:* label, then
@@ -335,6 +411,7 @@ jobs:
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ inputs.merge_sha }}
         run: |
           version="$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' src/steersync/__init__.py)"
           if ! printf '%s' "${version}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -384,13 +461,19 @@ jobs:
             emit "${version}" true "${tag_exists}" "${GITHUB_SHA}"
             exit 0
           fi
+          # A push releases the pull request it merged; a manual run releases the one
+          # merged by the merge_sha input (the docs auto merge sets it), or nothing.
+          merge_sha="${GITHUB_SHA}"
           if [ "${GITHUB_EVENT_NAME}" != "push" ]; then
-            echo "::notice::v${version} is already released; a manual run only retries unreleased versions"
-            emit "${version}" false true "${GITHUB_SHA}"
-            exit 0
+            if [ -z "${MERGE_SHA}" ]; then
+              echo "::notice::v${version} is already released; a manual run only retries unreleased versions"
+              emit "${version}" false true "${GITHUB_SHA}"
+              exit 0
+            fi
+            merge_sha="${MERGE_SHA}"
           fi
-          # Find the pull request merged by this push and decide the bump from it.
-          pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+          # Find the pull request merged by that commit and decide the bump from it.
+          pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${merge_sha}/pulls" \
             --jq '[.[] | select(.merged_at != null)] | sort_by(.merged_at) | last // empty')"
           title="$(printf '%s' "${pulls}" | jq -r '.title // ""')"
           number="$(printf '%s' "${pulls}" | jq -r '.number // ""')"
@@ -402,6 +485,11 @@ jobs:
           fi
           echo "merged: #${number} ${title} [${labels}]"
           note="${title} (#${number})"
+          if git log origin/main --format=%B | grep -qF "after ${note}."; then
+            echo "::notice::#${number} is already released"
+            emit "${version}" false true "${GITHUB_SHA}"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Bump from the newest main, not from this push: another merge may have been

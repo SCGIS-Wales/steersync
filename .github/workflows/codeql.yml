@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # A pull request that changes only README.md or docs/ has no code to analyse.
+    paths-ignore:
+      - README.md
+      - "docs/**"
   schedule:
     - cron: "17 3 * * 1"
 

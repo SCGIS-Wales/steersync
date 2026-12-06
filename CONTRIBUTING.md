@@ -42,6 +42,10 @@ uv run bandit -c pyproject.toml -r src -ll
 
 ## Releasing
 
+A pull request that changes only `README.md` or files under `docs/` (except `docs/examples/`)
+runs lint alone and is merged by CI as soon as lint passes, then released like any other.
+Add the `no-automerge` label, or open it as a draft, to merge it yourself.
+
 Every pull request merged to `main` is released automatically; nobody bumps versions or
 pushes tags by hand. Only the `release:skip` label holds a merge back.
 
