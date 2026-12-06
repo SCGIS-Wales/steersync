@@ -40,8 +40,8 @@ def in_project(
     return project
 
 
-def session[T](action: Callable[[Client], Awaitable[T]]) -> T:
-    async def run() -> T:
+def session(action: Callable[[Client], Awaitable[Any]]) -> Any:
+    async def run() -> Any:
         async with Client(mcp_server.build_server()) as client:
             return await action(client)
 

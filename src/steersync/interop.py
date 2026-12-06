@@ -32,7 +32,6 @@ _KEBAB_STRIP_RE = re.compile(r"[^a-z0-9]+")
 _H1_RE = re.compile(r"^#\s+\S", re.MULTILINE)
 _HEADING_RE = re.compile(r"^(#{1,5})(\s)")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
-_SKIP_DIRS = frozenset({"node_modules", ".venv", "venv", "dist", "build", "target", ".git"})
 
 
 class InteropError(Exception):

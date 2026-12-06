@@ -1534,7 +1534,6 @@ main.add_command(new)
 main.add_command(budget_command)
 for _command in (import_command, export_command, search_command, show_command, why_command):
     main.add_command(_command)
-cli_completion.attach_backup_completion(steersync.cli_fleet_actions.restore_command)
 
 if __name__ == "__main__":  # pragma: no cover
     run()

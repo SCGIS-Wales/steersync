@@ -123,10 +123,3 @@ def complete_backups(
     except Exception as exc:  # completion must never fail the shell
         log.debug("backup completion failed: %s", exc)
         return []
-
-
-def attach_backup_completion(command: click.Command) -> None:
-    """Complete the backup id argument of ``command`` (``restore`` and ``fleet restore``)."""
-    for param in command.params:
-        if isinstance(param, click.Argument) and param.name == "stamp":
-            param._custom_shell_complete = complete_backups  # no public setter in click

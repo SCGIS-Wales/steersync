@@ -400,7 +400,7 @@ def _fsync_directory(directory: Path) -> None:
     try:
         os.fsync(fd)
     except OSError:
-        pass
+        pass  # best effort: some file systems cannot fsync a directory
     finally:
         os.close(fd)
 
