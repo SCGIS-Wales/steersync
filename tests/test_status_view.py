@@ -78,8 +78,15 @@ def test_collection_rows_group_and_sort() -> None:
 def test_render_is_a_summary() -> None:
     names = ("kiro-config/acme/api/jdoe-1", "kiro-config/acme/api/jdoe-2")
     text = _render(_row(proposals=names))
-    assert "gitlab.example.com" in text
-    assert "@ d52d9192 (refreshed 10s ago)" in text
+    assert text.splitlines()[0].split() == [
+        "central",
+        "git@gitlab.example.com:team/kiro-project-configs.git",
+        "@",
+        "d52d9192",
+        "(refreshed",
+        "10s",
+        "ago)",
+    ]
     assert "acme/api" in text
     assert "diverged" in text
     assert "+1 ~0 -1" in text
