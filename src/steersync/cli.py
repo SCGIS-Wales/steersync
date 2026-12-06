@@ -16,6 +16,7 @@ from steersync import (
     budget,
     cli_completion,
     cli_fix,
+    git_checks,
     gitlab,
     gitops,
     hook_output,
@@ -1322,7 +1323,12 @@ def config_collections(ctx: click.Context, as_json: bool) -> None:
 @main.command()
 @click.option("--kiro", "kiro_only", is_flag=True, help="Only check the Kiro installation.")
 @click.option("--strict", is_flag=True, help="With --kiro: exit 10 below the V3 baseline.")
-@click.option("--json", "as_json", is_flag=True, help="With --kiro: machine readable output.")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Machine readable output: the Kiro check with --kiro, else the git checks.",
+)
 @click.option(
     "--check-update",
     is_flag=True,
@@ -1375,6 +1381,10 @@ def doctor(
         if strict and not status.supported:
             sys.exit(10)
         return
+    if as_json:
+        checks = git_checks.run(config, root, env)
+        click.echo(json.dumps({"checks": [c.to_dict() for c in checks]}, indent=2))
+        return
     try:
         click.echo(f"git: {gitops.git_version(config)}")
     except SteersyncError as exc:
@@ -1415,6 +1425,8 @@ def doctor(
     )
     if (problem := hooks.pin_problem(pins)) is not None:
         click.echo(problem, err=True)
+    for line in git_checks.lines(git_checks.run(config, root, env)):
+        click.echo(line)
     if check_update:
         click.echo(_update_line(config))
 

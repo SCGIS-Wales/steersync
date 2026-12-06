@@ -4,7 +4,7 @@ name: CI
 #
 # Every pull request merged to main is released: the version bump comes from its
 # release:* label or title prefix (scripts/prepare_release.py), and the GitHub release
-# gets install commands and the wheel, sdist and SHA256SUMS (scripts/release_notes.py).
+# gets install commands and the wheel, sdist, SBOM and SHA256SUMS (scripts/release_notes.py).
 # Releases are driven by the package version in src/steersync/__init__.py:
 # merging a version bump to main, running this workflow manually on main, or
 # pushing a matching vX.Y.Z tag releases that version when no GitHub release
@@ -292,6 +292,25 @@ jobs:
           # the steersync-mcp entry point resolve from a clean environment.
           uvx --python "${PYTHON_VERSION}" --from "steersync[mcp] @ file://${PWD}/${wheel}" \
             steersync-mcp </dev/null
+      - name: Software bill of materials
+        # CycloneDX 1.5 from uv.lock: the runtime dependencies with every extra, no dev
+        # groups. Kept out of dist/ because PyPI accepts only distributions; the attest
+        # job adds it to the release after the upload.
+        run: |
+          wheel="$(basename dist/*.whl)"
+          version="${wheel#steersync-}"
+          version="${version%%-py3-none-any.whl}"
+          mkdir sbom
+          uv export --format cyclonedx1.5 --preview-features sbom-export --frozen \
+            --no-dev --all-extras -o "sbom/steersync-${version}.cdx.json"
+          python3 - "sbom/steersync-${version}.cdx.json" <<'PY'
+          import json, sys
+          bom = json.load(open(sys.argv[1], encoding="utf-8"))
+          names = {c["name"] for c in bom["components"]}
+          assert bom["bomFormat"] == "CycloneDX", bom["bomFormat"]
+          assert {"click", "pydantic", "mcp"} <= names, sorted(names)
+          print(f"{len(names)} components")
+          PY
       - name: Upload distribution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -299,11 +318,18 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 14
 
-  smoke-macos:
-    # The wheel is pure Python (py3-none-any), so the one file serves every Mac. This
-    # job installs that exact wheel on Apple Silicon and Intel macOS before it can be
-    # published.
+  smoke:
+    # The wheel is pure Python (py3-none-any), so the one file serves every platform. This
+    # job installs that exact wheel on Apple Silicon and Intel macOS and on Windows before
+    # it can be published (the build job already did the same on Linux).
     name: Smoke test the wheel (${{ matrix.os }})
     needs: [build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
@@ -312,7 +338,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-latest, macos-15-intel, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -331,14 +360,21 @@ jobs:
         run: |
           uname -m
           wheel="$(ls dist/*-py3-none-any.whl)"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            bin="${RUNNER_TEMP}/smoke/Scripts"
+            url="file:///$(cygpath -m "${PWD}")/${wheel}"
+          else
+            bin="${RUNNER_TEMP}/smoke/bin"
+            url="file://${PWD}/${wheel}"
+          fi
           uv venv --python "${PYTHON_VERSION}" "${RUNNER_TEMP}/smoke"
-          uv pip install --python "${RUNNER_TEMP}/smoke/bin/python" "${wheel}"
-          "${RUNNER_TEMP}/smoke/bin/steersync" --version
-          "${RUNNER_TEMP}/smoke/bin/steersync" config default >/dev/null
-          "${RUNNER_TEMP}/smoke/bin/steersync" lint docs/examples
-          "${RUNNER_TEMP}/smoke/bin/steersync" doctor --kiro
-          "${RUNNER_TEMP}/smoke/bin/steersync" fleet --plain --help >/dev/null
-          uvx --python "${PYTHON_VERSION}" --from "steersync[mcp] @ file://${PWD}/${wheel}" \
+          uv pip install --python "${bin}/python" "${wheel}"
+          "${bin}/steersync" --version
+          "${bin}/steersync" config default >/dev/null
+          "${bin}/steersync" lint docs/examples
+          "${bin}/steersync" doctor --kiro
+          "${bin}/steersync" fleet --plain --help >/dev/null
+          uvx --python "${PYTHON_VERSION}" --from "steersync[mcp] @ ${url}" \
             steersync-mcp </dev/null
 
   automerge-docs:
@@ -527,7 +563,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI (trusted publishing)
-    needs: [prepare, build, smoke-macos]
+    needs: [prepare, build, smoke]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -577,6 +613,15 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: test -f "dist/steersync-${VERSION}-py3-none-any.whl"
+      - name: Download the SBOM built by this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: dist/
+      - name: Check the SBOM version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: test -f "dist/steersync-${VERSION}.cdx.json"
       - name: Write checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS
@@ -590,6 +635,7 @@ jobs:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
+            dist/*.cdx.json
       - name: Wait before retrying the attestation
         if: steps.attest.outcome == 'failure'
         run: sleep 90
@@ -600,6 +646,7 @@ jobs:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
+            dist/*.cdx.json
       - name: Upload distribution
         # Not "dist": that is the build job's artifact in the same run.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -642,7 +689,7 @@ jobs:
             -f tag="${TAG}" \
             -f object="${RELEASE_SHA}" \
             -f type=commit \
-            -f message="steersync ${VERSION}: sync Kiro configuration with a central git repository. Release assets: wheel, sdist, SHA256SUMS and build provenance." \
+            -f message="steersync ${VERSION}: sync Kiro configuration with a central git repository. Release assets: wheel, sdist, SBOM, SHA256SUMS and build provenance." \
             -f "tagger[name]=github-actions[bot]" \
             -f "tagger[email]=41898282+github-actions[bot]@users.noreply.github.com" \
             --jq .sha)"

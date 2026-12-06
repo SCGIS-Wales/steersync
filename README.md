@@ -190,7 +190,7 @@ the Kiro configuration scopes documentation; a new kind of content is one YAML b
 Every pull request merged to `main` is released automatically: to
 [PyPI](https://pypi.org/project/steersync/) through trusted publishing, and as a
 [GitHub release](https://github.com/SCGIS-Wales/steersync/releases) with the wheel, the sdist,
-a `SHA256SUMS` file and signed build provenance. Each release page lists its install commands.
+an SBOM (CycloneDX), a `SHA256SUMS` file and signed build provenance. Each release page lists its install commands.
 
 To install a release from GitHub, for example on a machine that cannot reach PyPI:
 

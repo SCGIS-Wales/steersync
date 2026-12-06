@@ -5,6 +5,17 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Each release carries an SBOM, `steersync-X.Y.Z.cdx.json` (CycloneDX 1.5 from `uv.lock`), checksummed and attested with the wheel and sdist. CONTRIBUTING.md documents the checks before PyPI and a yank policy.
+- The built wheel is also smoke tested on Windows before publishing.
+- `steersync doctor` checks path and git edge cases: names in the central repository that differ only by case or Unicode form, Windows paths over 260 characters without `core.longpaths`, linked worktrees, submodules, `core.hooksPath` hook managers and `GIT_DIR`/`GIT_WORK_TREE` in the environment. `doctor --json` prints them.
+- Tests: a Hypothesis state machine over pull, forced pull, crashed pull, push, local and central edits and restore; fault injection for GitLab 429/502/503, dropped git connections, a full disk and a read only file system; the MCP server against 2025-11-25 and 2026-07-28 clients, with a golden `tools/list` snapshot.
+
+### Fixed
+
+- `steersync restore` backs up the files it replaces first, so an edit made after the backup is never lost and a restore can be undone.
+
 ## [0.13.0] - 2026-12-06
 
 ### Added

@@ -13,6 +13,7 @@ no way to skip a backup.
 import contextlib
 import hashlib
 import json
+import logging
 import shutil
 import stat
 from collections.abc import Iterable, Mapping
@@ -22,6 +23,8 @@ from typing import NamedTuple
 
 from steersync import gitops
 from steersync.errors import SteersyncError
+
+log = logging.getLogger(__name__)
 
 MANIFEST = "manifest.json"
 SCHEMA_VERSION = 1
@@ -181,10 +184,36 @@ def listing(root: Path) -> list[Backup]:
     return found
 
 
+def _changed_by_restore(backup: Backup, target: Path) -> list[str]:
+    """The paths whose current state differs from what restoring ``backup`` writes."""
+    changed: list[str] = []
+    for item in backup.items:
+        current = target / item.path
+        if item.created:
+            if current.is_file():
+                changed.append(item.path)
+        elif not current.is_file() or _sha256(current) != item.sha256:
+            changed.append(item.path)
+    return changed
+
+
 def restore(backup: Backup, *, workspace: Path | None = None) -> list[str]:
-    """Verify the backup, then copy every file back with its mode."""
+    """Verify the backup, back up what it replaces, then copy every file back with its mode.
+
+    Files edited since the backup was taken are backed up first (a new backup, listed by
+    ``steersync restore --list``), so a restore never loses an edit and can be undone.
+    """
     verify(backup)
     target = workspace or Path(backup.workspace)
+    changed = _changed_by_restore(backup, target)
+    if changed:
+        root = backup.directory.parent.parent
+        safety = take(root, target, changed, project=backup.project, record_missing=True)
+        log.warning(
+            "backed up %d file(s) the restore replaces; undo with: steersync restore %s",
+            len(changed),
+            safety.stamp,
+        )
     restored: list[str] = []
     for item in backup.items:
         destination = target / item.path

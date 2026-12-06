@@ -30,6 +30,8 @@ cli_interop.py       `steersync import` and `export`, over interop.py (Claude, C
 cli_browse.py        `steersync search`, `show` and `why`, over browse.py
 cli_completion.py    `steersync completion` and the completers for collections and backup ids
 support_bundle.py    `steersync doctor --bundle`: the redacted support zip
+git_checks.py        doctor's path and git edge cases (case, Unicode, long paths, worktrees,
+                     submodules, hook managers, GIT_DIR)
 interaction.py       decide once per command whether steersync may prompt
 
 Plans (setup, init, fleet push and pull, MCP)

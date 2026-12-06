@@ -52,7 +52,11 @@ def test_forced_pull_backs_up_then_restore_reproduces_bytes_and_modes(
     assert restored == [".kiro/steering/python.md"]
     assert edited.read_text() == MINE
     assert stat.S_IMODE(edited.stat().st_mode) == mode
-    assert backups.listing(backup_root(dict(os.environ)))[0].directory == backup.directory
+    # The restore first backed up the central copy it replaced; both backups are listed.
+    listed = backups.listing(backup_root(dict(os.environ)))
+    assert [b.directory for b in listed][1:] == [backup.directory]
+    safety = listed[0].directory / "files" / ".kiro/steering/python.md"
+    assert safety.read_text() == "# Theirs\n"
 
 
 @posix_only
