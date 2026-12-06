@@ -84,6 +84,15 @@ def detect_repo(config: Config, root: Path, env: Mapping[str, str]) -> RepoState
     return RepoState(root, exclude, missing, hooks_dir, installed, note)
 
 
+def _setup_entry(config: Config) -> dict[str, object]:
+    """The ~/.kiro mcp.json entry with the configured token variable and timeouts."""
+    return hooks.setup_mcp_entry(
+        token_env=config.gitlab.token_env,
+        startup_timeout_ms=config.mcp.startup_timeout_ms,
+        request_timeout_ms=config.mcp.request_timeout_ms,
+    )
+
+
 def detect_setup_state(
     env: Mapping[str, str],
     *,
@@ -104,7 +113,7 @@ def detect_setup_state(
         mcp_present, problem = None, str(exc)
     if mcp_present is None and problem is None and mcp_path.is_file():
         try:
-            hooks.register_mcp_server(mcp_path, hooks.setup_mcp_entry(), dry_run=True)
+            hooks.register_mcp_server(mcp_path, _setup_entry(current), dry_run=True)
         except ValueError as exc:
             problem = str(exc)
     hooks_dir = home / "hooks"
@@ -191,7 +200,7 @@ def _machine_steps(state: SetupState, scope: Scope, mcp_command: str) -> list[St
     if state.mcp_problem is None:
 
         def register() -> StepResult:
-            reg = hooks.register_mcp_server(state.mcp_path, hooks.setup_mcp_entry())
+            reg = hooks.register_mcp_server(state.mcp_path, _setup_entry(state.current))
             return StepResult("mcp.register", True, f"added {reg.name!r} to {state.mcp_path}")
 
         steps.append(
@@ -332,7 +341,12 @@ def _project_steps(
         return StepResult("kiro.hook", True, f"{action} {hook_file}")
 
     def register() -> StepResult:
-        entry = hooks.mcp_server_entry(command=mcp_command, token_env=config.gitlab.token_env)
+        entry = hooks.mcp_server_entry(
+            command=mcp_command,
+            token_env=config.gitlab.token_env,
+            startup_timeout_ms=config.mcp.startup_timeout_ms,
+            request_timeout_ms=config.mcp.request_timeout_ms,
+        )
         reg = hooks.register_mcp_server(mcp_file, entry)
         return StepResult("kiro.mcp", True, f"{reg.action} {reg.name!r} in {mcp_file}")
 

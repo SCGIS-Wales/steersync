@@ -23,7 +23,9 @@ import functools
 import logging
 import os
 import re
+import signal
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Annotated, Any, Literal, NamedTuple
@@ -44,7 +46,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, JsonValue, create_model
 
-from steersync import __version__, mcp_plans, mcp_tools, progress
+from steersync import __version__, gitops, mcp_plans, mcp_tools, progress
+from steersync.config import MCP_GRACE_SECONDS, McpConfig, load_config
 from steersync.errors import SteersyncError
 from steersync.logging_utils import configure_logging
 from steersync.plan import default_selection, pending
@@ -164,12 +167,79 @@ def _progress_bridge(
     return report
 
 
-async def _run[T](work: Callable[[], T]) -> T:
-    """Run blocking steersync work off the event loop; failures become tool errors."""
+# Writing calls with the same key run one after another. Each lock is held by the worker
+# thread, not the event loop, so a call cut off by its budget or cancelled keeps the
+# repository until its thread has really stopped.
+_WRITE_LOCKS: dict[str, threading.Lock] = {}
+_WRITE_LOCKS_GUARD = threading.Lock()
+# How often a call waiting for a repository looks whether it was stopped meanwhile.
+_LOCK_POLL_SECONDS = 0.1
+
+
+def _write_lock(key: str) -> threading.Lock:
+    with _WRITE_LOCKS_GUARD:
+        return _WRITE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _stopped_error() -> SteersyncError:
+    return SteersyncError("the call was cancelled before it started")
+
+
+def _guarded[T](work: Callable[[], T], stop: threading.Event, lock_key: str | None) -> T:
+    """Run ``work`` in the worker thread as one stoppable call, holding ``lock_key``."""
+    with gitops.stoppable(stop):
+        if lock_key is None:
+            return work()
+        lock = _write_lock(lock_key)
+        while not lock.acquire(timeout=_LOCK_POLL_SECONDS):
+            if stop.is_set():
+                raise _stopped_error()
+        try:
+            if stop.is_set():
+                raise _stopped_error()
+            return work()
+        finally:
+            lock.release()
+
+
+def _budget_seconds() -> float:
+    """``mcp.tool_budget_seconds`` of the machine configuration (the default if unreadable)."""
     try:
-        return await anyio.to_thread.run_sync(work)
+        return float(load_config(workspace_root=None).mcp.tool_budget_seconds)
+    except SteersyncError:
+        return float(McpConfig().tool_budget_seconds)
+
+
+async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
+    """Run blocking steersync work off the event loop inside the time budget.
+
+    Every failure becomes a tool error, so the session always stays usable: steersync and
+    file system errors carry their message; anything else is logged with its traceback to
+    standard error and named. Work still running when the budget and its grace run out,
+    or when the client cancels the call, has its git process group ended and starts no
+    further git. ``lock_key`` (writing tools) makes calls for one repository wait for
+    each other.
+    """
+    budget = _budget_seconds()
+    stop = threading.Event()
+    try:
+        with anyio.move_on_after(budget + MCP_GRACE_SECONDS):
+            try:
+                return await anyio.to_thread.run_sync(
+                    functools.partial(_guarded, work, stop, lock_key), abandon_on_cancel=True
+                )
+            except anyio.get_cancelled_exc_class():
+                gitops.terminate_running(stop)
+                raise
     except (SteersyncError, OSError) as exc:
         raise ToolError(str(exc)) from exc
+    except Exception as exc:
+        log.exception("unexpected failure in a tool call")
+        raise ToolError(f"unexpected {type(exc).__name__}: {exc}") from exc
+    raise ToolError(
+        f"steersync did not finish within {budget:.0f} s; "
+        "run diff_kiro_config to see what was applied"
+    )
 
 
 async def pull_kiro_config(
@@ -211,7 +281,7 @@ async def pull_kiro_config(
         collections=collections,
         progress=functools.partial(_progress_bridge, ctx),
     )
-    return await _run(work)
+    return await _run(work, lock_key=mcp_tools.repository_key(cwd))
 
 
 async def push_kiro_config(
@@ -238,7 +308,7 @@ async def push_kiro_config(
         collections=collections,
         progress=functools.partial(_progress_bridge, ctx),
     )
-    return await _run(work)
+    return await _run(work, lock_key=mcp_tools.repository_key(cwd))
 
 
 async def raise_merge_request(
@@ -260,7 +330,7 @@ async def raise_merge_request(
     work = functools.partial(
         mcp_tools.merge_request, cwd, branch=branch, title=title, collections=collections
     )
-    return await _run(work)
+    return await _run(work, lock_key=mcp_tools.repository_key(cwd))
 
 
 async def diff_kiro_config(
@@ -458,7 +528,8 @@ async def apply_plan(
             plan_id,
             chosen,
             allow_destructive=bool(answer.get("allow_destructive", False)),
-        )
+        ),
+        lock_key=mcp_plans.lock_key(plan_id),
     )
 
 
@@ -500,7 +571,8 @@ async def apply_fixes(
             plan_id,
             unsafe,
             apply_safe=bool(answer.get("apply_safe", True)) if answer else True,
-        )
+        ),
+        lock_key=mcp_plans.lock_key(plan_id),
     )
 
 
@@ -589,12 +661,30 @@ def drop_unexpanded_placeholders(environ: MutableMapping[str, str]) -> list[str]
     return dropped
 
 
+def _on_terminate(signum: int, frame: object) -> None:
+    """SIGTERM: end the running git, then leave through the normal shutdown path."""
+    del frame
+    gitops.terminate_running()
+    raise SystemExit(128 + signum)
+
+
 def serve() -> None:
-    """Run the stdio MCP server until the client disconnects. Logs go to stderr."""
+    """Run the stdio MCP server until the client disconnects. Logs go to stderr.
+
+    However the server ends (the client closes standard input, sends SIGTERM, or the
+    server fails), every git process a tool started ends with it, ssh included, so
+    closing Kiro leaves nothing behind.
+    """
     configure_logging(os.environ.get("STEERSYNC_LOG_LEVEL", "WARNING").upper(), "text")
     for key in drop_unexpanded_placeholders(os.environ):
         log.info("ignoring %s: the MCP client passed it as an unexpanded placeholder", key)
-    build_server().run(transport="stdio")
+    previous = signal.signal(signal.SIGTERM, _on_terminate)
+    try:
+        build_server().run(transport="stdio")
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        gitops.terminate_running()
 
 
 def main() -> None:

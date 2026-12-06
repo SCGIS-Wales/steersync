@@ -105,6 +105,16 @@ hook:
   timeout_seconds: 60
   max_output_chars: 3000        # Kiro passes only the start of longer hook output
 
+mcp:
+  startup_timeout_ms: 60000     # "timeout" in the mcp.json entry
+  request_timeout_ms: 180000    # "requestTimeout" in the mcp.json entry
+  tool_budget_seconds: 150      # each tool finishes or fails inside this
+  warm_timeout_seconds: 300     # setup step mcp.warm
+
+update:
+  index_url: https://pypi.org/pypi/steersync/json   # only for doctor --check-update
+  timeout_seconds: 3
+
 logging:
   level: INFO
   format: text

@@ -12,6 +12,7 @@ import click
 
 from steersync import (
     __version__,
+    budget,
     cli_fix,
     gitlab,
     gitops,
@@ -55,7 +56,6 @@ from steersync.config import (
 )
 from steersync.errors import ConfigError, SteersyncError
 from steersync.fixes import registry as fix_registry
-from steersync.hooks import DEFAULT_TOKEN_ENV
 from steersync.interaction import Interaction
 from steersync.lint import LintReport, lint_paths, lint_workspace, merge_reports
 from steersync.logging_utils import configure_logging
@@ -379,14 +379,9 @@ def _soft_failure(exc: Exception, *, soft: bool, label: str) -> None:
 
 
 def _hook_budget(config: Config) -> Config:
-    """Bound git time while running from a hook so a slow server cannot stall a push."""
-    git = config.git.model_copy(
-        update={
-            "timeout_seconds": min(config.git.timeout_seconds, config.hook.timeout_seconds),
-            "retries": min(config.git.retries, 1),
-        }
-    )
-    return config.model_copy(update={"git": git})
+    """Fit git and GitLab time into ``hook.timeout_seconds`` so a slow server cannot stall a
+    push or a Kiro session start."""
+    return budget.fit(config, config.hook.timeout_seconds)
 
 
 def _read_stdin() -> str:
@@ -1029,11 +1024,17 @@ def mcp_config(ctx: click.Context, command: str, remote: str | None) -> None:
     """Print an mcp.json fragment registering the steersync MCP server."""
     try:
         config, _ = _bootstrap(ctx, propagate=True)
-        token_env = config.gitlab.token_env
     except SteersyncError:
-        token_env = DEFAULT_TOKEN_ENV
+        config = Config()
     click.echo(
-        hooks.render_mcp_config(command=command, remote=remote, token_env=token_env), nl=False
+        hooks.render_mcp_config(
+            command=command,
+            remote=remote,
+            token_env=config.gitlab.token_env,
+            startup_timeout_ms=config.mcp.startup_timeout_ms,
+            request_timeout_ms=config.mcp.request_timeout_ms,
+        ),
+        nl=False,
     )
 
 

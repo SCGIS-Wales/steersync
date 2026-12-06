@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from steersync import cli, gitops, mcp_tools, paths, retry, sync
+from steersync import budget, cli, gitops, mcp_tools, paths, retry, sync
 from steersync.config import Config, load_config
 from steersync.errors import (
     GitError,
@@ -475,10 +475,8 @@ def test_hook_mode_survives_unexpected_errors(
 
 def test_hook_budget_bounds_git(config: Config) -> None:
     bounded = cli._hook_budget(config)
-    assert bounded.git.timeout_seconds == min(
-        config.git.timeout_seconds, config.hook.timeout_seconds
-    )
-    assert bounded.git.retries <= 1
+    assert budget.worst_case_seconds(bounded) <= config.hook.timeout_seconds
+    assert bounded.git.retries == 0
     assert config.git.timeout_seconds == 120
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 
 from steersync import __version__, gitops
-from steersync.config import Config
+from steersync.config import Config, McpConfig
 
 HOOK_MARKER = "# managed by steersync"
 # steersync needs Python 3.14. uvx resolves a tool with its default interpreter, which may
@@ -120,6 +120,9 @@ DEFAULT_MCP_ARGS: tuple[str, ...] = (
     "steersync",
     "mcp",
 )
+# Kiro's start and request timeouts; mcp.startup_timeout_ms and mcp.request_timeout_ms.
+DEFAULT_STARTUP_TIMEOUT_MS = McpConfig().startup_timeout_ms
+DEFAULT_REQUEST_TIMEOUT_MS = McpConfig().request_timeout_ms
 # Read only tools Kiro may run without asking (mutating tools always ask).
 AUTO_APPROVE_TOOLS: tuple[str, ...] = (
     "diff_kiro_config",
@@ -153,11 +156,15 @@ def mcp_server_entry(
     args: tuple[str, ...] | None = None,
     remote: str | None = None,
     token_env: str = DEFAULT_TOKEN_ENV,
+    startup_timeout_ms: int = DEFAULT_STARTUP_TIMEOUT_MS,
+    request_timeout_ms: int = DEFAULT_REQUEST_TIMEOUT_MS,
 ) -> dict[str, object]:
     """Return the ``mcpServers.steersync`` entry for Kiro's ``mcp.json``.
 
     Kiro does not pass the shell environment to MCP servers, so the variables git
-    and the GitLab API need are forwarded explicitly with ``${VAR}`` placeholders.
+    and the GitLab API need are forwarded explicitly with ``${VAR}`` placeholders. The
+    timeouts come from ``mcp.startup_timeout_ms`` and ``mcp.request_timeout_ms``; every
+    tool fits inside the second (``mcp.tool_budget_seconds``).
     """
     env: dict[str, str] = {
         "STEERSYNC_REMOTE": remote or "${STEERSYNC_REMOTE}",
@@ -170,8 +177,8 @@ def mcp_server_entry(
         "command": command,
         "args": list(mcp_args_for(command) if args is None else args),
         "env": env,
-        "timeout": 60000,
-        "requestTimeout": 180000,
+        "timeout": startup_timeout_ms,
+        "requestTimeout": request_timeout_ms,
         "disabled": False,
         "autoApprove": list(AUTO_APPROVE_TOOLS),
         "disabledTools": [],
@@ -184,9 +191,18 @@ def render_mcp_config(
     args: tuple[str, ...] | None = None,
     remote: str | None = None,
     token_env: str = DEFAULT_TOKEN_ENV,
+    startup_timeout_ms: int = DEFAULT_STARTUP_TIMEOUT_MS,
+    request_timeout_ms: int = DEFAULT_REQUEST_TIMEOUT_MS,
 ) -> str:
     """Render the ``mcp.json`` fragment registering the steersync MCP server."""
-    entry = mcp_server_entry(command=command, args=args, remote=remote, token_env=token_env)
+    entry = mcp_server_entry(
+        command=command,
+        args=args,
+        remote=remote,
+        token_env=token_env,
+        startup_timeout_ms=startup_timeout_ms,
+        request_timeout_ms=request_timeout_ms,
+    )
     return json.dumps({"mcpServers": {MCP_SERVER_NAME: entry}}, indent=2) + "\n"
 
 
@@ -356,13 +372,22 @@ def register_mcp_server(
     return McpRegistration("added", path, name, backup)
 
 
-def setup_mcp_entry(*, token_env: str = DEFAULT_TOKEN_ENV) -> dict[str, object]:
+def setup_mcp_entry(
+    *,
+    token_env: str = DEFAULT_TOKEN_ENV,
+    startup_timeout_ms: int = DEFAULT_STARTUP_TIMEOUT_MS,
+    request_timeout_ms: int = DEFAULT_REQUEST_TIMEOUT_MS,
+) -> dict[str, object]:
     """The entry ``steersync setup`` adds to ``~/.kiro/settings/mcp.json``.
 
     The central repository comes from the steersync configuration file, so unlike the
     per project entry it does not forward STEERSYNC_REMOTE.
     """
-    entry = mcp_server_entry(token_env=token_env)
+    entry = mcp_server_entry(
+        token_env=token_env,
+        startup_timeout_ms=startup_timeout_ms,
+        request_timeout_ms=request_timeout_ms,
+    )
     forwarded = entry["env"]
     env = {
         key: value

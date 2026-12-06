@@ -388,7 +388,8 @@ def collect(
                 snapshot = sync.refresh_central(config, env, url, refresh=stale, on_retry=on_retry)
                 on_event((redacted, "comparing", f"{len(group)} repositories"))
                 with ThreadPoolExecutor(max_workers=workers(config)) as pool:
-                    found = list(pool.map(lambda p: _repo_status(p, snapshot, env), group))
+                    status = gitops.carrying_stop(_repo_status)
+                    found = list(pool.map(lambda p: status(p, snapshot, env), group))
                 if (
                     include_global
                     and machine is not None
@@ -420,7 +421,7 @@ def collect(
 
     if by_remote:
         with ThreadPoolExecutor(max_workers=min(len(by_remote), 4)) as pool:
-            for remote_status, found in pool.map(one_remote, list(by_remote)):
+            for remote_status, found in pool.map(gitops.carrying_stop(one_remote), list(by_remote)):
                 remotes.append(remote_status)
                 rows.extend(found)
     rows.sort(key=lambda r: (r.is_global(), STATE_ORDER.index(r.state), r.path))

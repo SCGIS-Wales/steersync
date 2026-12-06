@@ -444,12 +444,30 @@ lint:
 hook:
   # When true the pre-push hook aborts the project push if steering sync fails.
   strict: false
-  # Per git call timeout while running from a hook, so a slow server never
-  # stalls the developer's push for long.
+  # The longest a push or pull may take when run from a hook. git and GitLab retries
+  # and timeouts are lowered until the worst case fits, so a slow server never stalls
+  # the developer's push for long.
   timeout_seconds: 60
   # The Kiro session hook (pull --quiet --best-effort) prints at most this many characters.
   # Kiro CLI 3.6 and later pass only the start of longer hook output to the agent.
   max_output_chars: 3000
+
+mcp:
+  # "timeout" in the rendered mcp.json entry: how long Kiro waits for the server to start.
+  startup_timeout_ms: 60000
+  # "requestTimeout" in the rendered entry: how long Kiro waits for one tool call.
+  request_timeout_ms: 180000
+  # Each tool finishes or fails inside this many seconds. git and GitLab retries and
+  # timeouts are lowered to fit. With 10 seconds of grace it must stay below
+  # request_timeout_ms, so Kiro always receives the error instead of giving up.
+  tool_budget_seconds: 150
+  # How long setup waits while uvx downloads the pinned server once (step mcp.warm).
+  warm_timeout_seconds: 300
+
+update:
+  # Asked only by `steersync doctor --check-update`; never otherwise.
+  index_url: https://pypi.org/pypi/steersync/json
+  timeout_seconds: 3
 
 logging:
   level: INFO

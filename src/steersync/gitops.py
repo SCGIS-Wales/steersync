@@ -6,6 +6,7 @@ disabled so hooks and MCP servers fail fast instead of hanging.
 
 import base64
 import codecs
+import contextvars
 import getpass
 import io
 import locale
@@ -19,9 +20,10 @@ import stat
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, NamedTuple, cast
+from typing import IO, Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
 from steersync.config import Config, GitLabConfig, validate_remote_url
@@ -118,6 +120,85 @@ DEFAULT_SSH_COMMAND = (
 )
 
 
+# --- the running git processes ---------------------------------------------------------------
+#
+# The one piece of shared mutable state in steersync: every git process while it runs, with
+# the stop event of the call that started it (None outside a stoppable call), so a closing
+# MCP server, a cancelled or timed out tool call or a quitting fleet application can end the
+# process group instead of leaving git and ssh behind.
+
+_RUNNING: dict[subprocess.Popen[Any], threading.Event | None] = {}
+_RUNNING_LOCK = threading.Lock()
+_STOP: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "steersync_git_stop", default=None
+)
+
+
+@contextmanager
+def stoppable(stop: threading.Event) -> Generator[None]:
+    """Run the block as one stoppable call: ``terminate_running(stop)`` ends the git it runs,
+    and once ``stop`` is set it starts no further git."""
+    token = _STOP.set(stop)
+    try:
+        yield
+    finally:
+        _STOP.reset(token)
+
+
+def carrying_stop[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """``func`` bound to the caller's stoppable call, for a thread pool to run.
+
+    A pool thread does not inherit the caller's context, so without this the git it starts
+    would not end with the call.
+    """
+    stop = _STOP.get()
+
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        if stop is None:
+            return func(*args, **kwargs)
+        with stoppable(stop):
+            return func(*args, **kwargs)
+
+    return run
+
+
+def _stopped() -> bool:
+    stop = _STOP.get()
+    return stop is not None and stop.is_set()
+
+
+@contextmanager
+def _registered(process: subprocess.Popen[Any], *, posix: bool) -> Generator[None]:
+    stop = _STOP.get()
+    with _RUNNING_LOCK:
+        _RUNNING[process] = stop
+        late = stop is not None and stop.is_set()
+    if late:  # stopped between the check and the start
+        _kill_group(process, posix=posix)
+    try:
+        yield
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.pop(process, None)
+
+
+def terminate_running(stop: threading.Event | None = None) -> int:
+    """End the process group of every running git process and return how many.
+
+    With ``stop``, only the processes of that stoppable call, which also starts no further
+    git (:func:`stoppable`). The git call then fails with "was stopped".
+    """
+    with _RUNNING_LOCK:
+        if stop is not None:
+            stop.set()
+        targets = [p for p, owner in _RUNNING.items() if stop is None or owner is stop]
+    for process in targets:
+        _kill_group(process, posix=os.name == "posix")
+    if targets:
+        log.debug("ended %d running git process(es)", len(targets))
+    return len(targets)
+
+
 def _execute(
     command: Sequence[str],
     *,
@@ -148,16 +229,19 @@ def _execute(
             on_progress=on_progress,
         )
     posix = os.name == "posix"
-    with subprocess.Popen(  # nosec B603 - argument list, no shell
-        list(command),
-        cwd=cwd,
-        env=dict(env),
-        stdin=subprocess.PIPE if input is not None else stdin,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=posix,
-    ) as process:
+    with (
+        subprocess.Popen(  # nosec B603 - argument list, no shell
+            list(command),
+            cwd=cwd,
+            env=dict(env),
+            stdin=subprocess.PIPE if input is not None else stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=posix,
+        ) as process,
+        _registered(process, posix=posix),
+    ):
         try:
             stdout, stderr = process.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -269,15 +353,18 @@ def _execute_streaming(
     stdout_parts: list[str] = []
     stderr_parts: list[str] = []
     events: queue.SimpleQueue[_Progress] = queue.SimpleQueue()
-    with subprocess.Popen(  # nosec B603 - argument list, no shell
-        list(command),
-        cwd=cwd,
-        env=dict(env),
-        stdin=subprocess.PIPE if input is not None else stdin,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=posix,
-    ) as process:
+    with (
+        subprocess.Popen(  # nosec B603 - argument list, no shell
+            list(command),
+            cwd=cwd,
+            env=dict(env),
+            stdin=subprocess.PIPE if input is not None else stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=posix,
+        ) as process,
+        _registered(process, posix=posix),
+    ):
         readers = [
             threading.Thread(target=_drain, args=(process.stdout, stdout_parts), daemon=True),
             threading.Thread(
@@ -535,6 +622,8 @@ def run_git(
     log.debug("git %s (cwd=%s)", " ".join(redact_url(a) for a in args), cwd)
     attempt = 0
     while True:
+        if _stopped():
+            raise GitError(f"git {name} was stopped")
         try:
             completed = _execute(
                 command,
@@ -549,11 +638,13 @@ def run_git(
             msg = f"git binary not found: {config.git.binary}"
             raise GitError(msg) from exc
         except subprocess.TimeoutExpired as exc:
-            if attempt < retries:
+            if attempt < retries and not _stopped():
                 attempt = _wait_before_retry(config, name, attempt, retries, "timed out", on_retry)
                 continue
             msg = f"git {name} timed out after {exc.timeout:.0f}s"
             raise GitError(msg) from exc
+        if _stopped():
+            raise GitError(f"git {name} was stopped")
         result = GitResult(completed.returncode, completed.stdout, completed.stderr)
         if result.returncode != 0 and attempt < retries and is_transient(result.stderr):
             attempt = _wait_before_retry(
@@ -609,7 +700,11 @@ def _wait_before_retry(
     )
     if on_retry is not None:
         on_retry(RetryEvent(f"git {name}", attempt + 1, retries + 1, delay, detail))
-    time.sleep(delay)
+    stop = _STOP.get()
+    if stop is None:
+        time.sleep(delay)
+    else:  # a stopped call does not sit out the backoff
+        stop.wait(delay)
     return attempt + 1
 
 

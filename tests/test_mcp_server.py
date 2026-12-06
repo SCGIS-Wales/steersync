@@ -1,16 +1,21 @@
 """The MCP server over the protocol, through the SDK's in-process client."""
 
 import asyncio
+import signal
+import threading
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import anyio
 import anyio.to_thread
 import pytest
 from mcp import Client
 from mcp import types as mcp_types
 
-from steersync import mcp_server, mcp_tools
+from steersync import gitops, mcp_plans, mcp_server, mcp_tools
+from steersync.errors import SteersyncError
 from steersync.progress import Tick
 from tests.conftest import PROJECT_SLUG
 
@@ -252,3 +257,217 @@ def test_fleet_status_tool(in_project: Path) -> None:
     document = structured(call("fleet_status"))
     assert any(r["path"] == str(in_project.resolve()) for r in document["repositories"])
     assert document["remotes"][0]["offline"] is False
+
+
+# --- error boundary, time budget, one writer per repository ------------------------------
+
+
+def test_unexpected_error_is_a_tool_error(
+    in_project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(mcp_tools, "diff", broken)
+    result = call("diff_kiro_config", {"cwd": str(in_project)})
+    assert result.is_error
+    assert "unexpected ValueError: boom" in str(result.content)
+    assert any(r.exc_info for r in caplog.records)  # the traceback goes to the log
+
+
+def test_a_tool_past_its_budget_fails_and_ends_its_git(
+    in_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended: list[threading.Event | None] = []
+    released = threading.Event()
+
+    def stuck(*args: object, **kwargs: object) -> None:
+        released.wait(10)
+
+    def terminate(stop: threading.Event | None = None) -> int:
+        ended.append(stop)
+        released.set()
+        return 1
+
+    monkeypatch.setattr(mcp_tools, "diff", stuck)
+    monkeypatch.setattr(mcp_server, "_budget_seconds", lambda: 0.2)
+    monkeypatch.setattr(mcp_server, "MCP_GRACE_SECONDS", 0)
+    monkeypatch.setattr(gitops, "terminate_running", terminate)
+    result = call("diff_kiro_config")
+    assert result.is_error
+    assert "did not finish within 0 s; run diff_kiro_config" in str(result.content)
+    assert len(ended) == 1
+    assert isinstance(ended[0], threading.Event)
+
+
+def test_a_cancelled_call_ends_its_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[threading.Event | None] = []
+    released = threading.Event()
+
+    def terminate(stop: threading.Event | None = None) -> int:
+        ended.append(stop)
+        released.set()
+        return 0
+
+    monkeypatch.setattr(gitops, "terminate_running", terminate)
+
+    async def scenario() -> None:
+        with anyio.move_on_after(0.2):
+            await mcp_server._run(lambda: released.wait(10))
+
+    asyncio.run(scenario())
+    assert len(ended) == 1
+    assert ended[0] is not None
+
+
+def test_budget_comes_from_the_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text("mcp:\n  tool_budget_seconds: 42\n", encoding="utf-8")
+    monkeypatch.setenv("STEERSYNC_CONFIG", str(path))
+    assert mcp_server._budget_seconds() == 42
+    path.write_text("mcp: [broken\n", encoding="utf-8")
+    assert mcp_server._budget_seconds() == 150
+
+
+def _push_report() -> mcp_tools.PushReport:
+    return mcp_tools.PushReport(
+        status="dry-run",
+        project=PROJECT_SLUG,
+        collections=[],
+        branch=None,
+        commit=None,
+        message="",
+        merge_request=None,
+        merge_request_note="",
+        existing_branches=[],
+        plan=mcp_tools.PlanSummary(),
+    )
+
+
+def _concurrently(calls: list[tuple[str, dict[str, Any]]]) -> list[mcp_types.CallToolResult]:
+    async def scenario() -> list[mcp_types.CallToolResult]:
+        results: list[mcp_types.CallToolResult] = []
+        async with Client(mcp_server.build_server()) as client:
+
+            async def one(name: str, arguments: dict[str, Any]) -> None:
+                results.append(await client.call_tool(name, arguments))
+
+            async with anyio.create_task_group() as group:
+                for name, arguments in calls:
+                    group.start_soon(one, name, arguments)
+        return results
+
+    return asyncio.run(scenario())
+
+
+def test_writes_to_one_repository_run_one_after_another(
+    in_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+
+    def slow_push(cwd: str | None = None, **kwargs: object) -> mcp_tools.PushReport:
+        order.append("start")
+        time.sleep(0.2)
+        order.append("end")
+        return _push_report()
+
+    monkeypatch.setattr(mcp_tools, "push", slow_push)
+    same = {"cwd": str(in_project)}
+    results = _concurrently([("push_kiro_config", same), ("push_kiro_config", same)])
+    assert not any(r.is_error for r in results)
+    assert order == ["start", "end", "start", "end"]
+
+
+def test_other_repositories_do_not_wait(
+    in_project: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    order: list[str] = []
+    both = threading.Barrier(2, timeout=5)
+
+    def meeting_push(cwd: str | None = None, **kwargs: object) -> mcp_tools.PushReport:
+        order.append("start")
+        both.wait()  # breaks unless the other call runs at the same time
+        order.append("end")
+        return _push_report()
+
+    monkeypatch.setattr(mcp_tools, "push", meeting_push)
+    other = tmp_path / "other"
+    other.mkdir()
+    results = _concurrently(
+        [("push_kiro_config", {"cwd": str(in_project)}), ("push_kiro_config", {"cwd": str(other)})]
+    )
+    assert not any(r.is_error for r in results)
+    assert order == ["start", "start", "end", "end"]
+
+
+def test_a_waiting_call_that_was_stopped_never_runs() -> None:
+    stop = threading.Event()
+    lock = mcp_server._write_lock("test-key")
+    ran: list[bool] = []
+    errors: list[BaseException] = []
+
+    def waiter() -> None:
+        try:
+            mcp_server._guarded(lambda: ran.append(True), stop, "test-key")
+        except SteersyncError as exc:
+            errors.append(exc)
+
+    with lock:
+        thread = threading.Thread(target=waiter)
+        thread.start()
+        stop.set()
+        thread.join(5)
+    assert ran == []
+    assert "cancelled" in str(errors[0])
+    with pytest.raises(SteersyncError, match="cancelled"):
+        mcp_server._guarded(lambda: ran.append(True), stop, "test-key")
+    assert ran == []
+
+
+def test_plan_lock_keys(in_project: Path) -> None:
+    assert mcp_plans.lock_key("unknown") == str(in_project.resolve())
+    mcp_plans._PLANS["fleet-id"] = ("fleet", {"action": "push"})
+    mcp_plans._PLANS["setup-id"] = ("setup", {"cwd": str(in_project)})
+    mcp_plans._FIXES["fix-id"] = {"cwd": str(in_project / ".kiro")}
+    try:
+        assert mcp_plans.lock_key("fleet-id") == "*"
+        assert mcp_plans.lock_key("setup-id") == str(in_project.resolve())
+        assert mcp_plans.lock_key("fix-id") == str((in_project / ".kiro").resolve())
+    finally:
+        del mcp_plans._PLANS["fleet-id"], mcp_plans._PLANS["setup-id"], mcp_plans._FIXES["fix-id"]
+
+
+def test_serve_ends_running_git_when_it_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[str] = []
+
+    class Failing:
+        def run(self, transport: str) -> None:
+            raise RuntimeError(f"{transport} broke")
+
+    def terminate(stop: threading.Event | None = None) -> int:
+        ended.append("all" if stop is None else "one")
+        return 0
+
+    monkeypatch.setattr(mcp_server, "build_server", Failing)
+    monkeypatch.setattr(gitops, "terminate_running", terminate)
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(RuntimeError):
+        mcp_server.serve()
+    assert ended == ["all"]
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_sigterm_ends_running_git_then_exits(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended: list[str] = []
+
+    def terminate(stop: threading.Event | None = None) -> int:
+        ended.append("all" if stop is None else "one")
+        return 0
+
+    monkeypatch.setattr(gitops, "terminate_running", terminate)
+    with pytest.raises(SystemExit) as exit_info:
+        mcp_server._on_terminate(signal.SIGTERM, None)
+    assert exit_info.value.code == 128 + signal.SIGTERM
+    assert ended == ["all"]

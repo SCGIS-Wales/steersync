@@ -20,7 +20,7 @@ from steersync import setup as setup_steps
 from steersync.errors import ConfigError, SteersyncError
 from steersync.fixes import engine
 from steersync.interaction import Interaction
-from steersync.mcp_tools import _Report, load
+from steersync.mcp_tools import _Report, load, repository_key
 from steersync.paths import backup_root, registry_path
 from steersync.plan import Plan, default_selection, pending, plan_hash, run_steps
 
@@ -216,6 +216,15 @@ def current_plan(plan_id: str) -> Plan:
     if _identify(plan) != plan_id:
         raise StalePlanError("stale_plan: the plan changed since it was shown; plan it again")
     return plan
+
+
+def lock_key(plan_id: str) -> str:
+    """Which writes applying ``plan_id`` must not overlap: those to the repository it was
+    planned in, or ``"*"`` for a fleet plan, which writes to many."""
+    if plan_id in _PLANS:
+        kind, params = _PLANS[plan_id]
+        return "*" if kind == "fleet" else repository_key(_cwd(params))
+    return repository_key(_cwd(_FIXES.get(plan_id, {})))
 
 
 def apply_plan(
