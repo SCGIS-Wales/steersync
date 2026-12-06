@@ -41,6 +41,7 @@ Every command, its options and the exit codes.
 | `steersync ci main [--out DIR]` | The gate over the whole default branch after a merge: layout, junk, secrets, Kiro limits, lint, exact duplicates and scores. Same reports and exit codes as `ci mr`. |
 | `steersync ci catalogue [--out DIR] [--ref REF]` | Publish `INDEX.json`, `INDEX.md` and `scores.json`: every Kiro file with its scope, project, collection, title, description, inclusion mode, size, score and last change. |
 | `steersync ci open-issue --pipeline URL [--summary FILE] [--token-env KIRO_GATE_ADMIN_TOKEN]` | Open one issue labelled `kiro-gate-main-red` when the default branch fails, or add a note to the one already open. |
+| `steersync ci housekeeping [--report FILE] [--dry-run] [--token-env KIRO_GATE_ADMIN_TOKEN]` | Scheduled clean up of open proposals: close those a newer proposal of the same user and project supersedes, warn those idle for `housekeeping.stale_days` (note and `kiro-gate::stale` label), close those still idle after `close_after_days`, and remove the label when a proposal is active again. Writes a Markdown report of every action; exits 9 when GitLab fails. See [the CI gate](ci-gate.md). |
 
 Global options: `--config PATH`, `--log-level`, `--log-format text|json`, `--quiet`.
 `steersync --version` prints the installed version. `pull`, `push`, `status` and `mr` also

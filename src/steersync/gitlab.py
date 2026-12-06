@@ -434,11 +434,16 @@ class MrInfo(NamedTuple):
     author: str  # username, "" when GitLab did not say
     web_url: str
     source_project_id: int | None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    labels: tuple[str, ...] = ()
 
 
 class Note(NamedTuple):
     id: int
     body: str
+    created_at: datetime | None = None
+    system: bool = False  # GitLab's own notes ("added 1 commit"), not a person's
 
 
 def client_from_ci_env(
@@ -536,9 +541,20 @@ def open_merge_requests_detailed(client: GitLabClient, target_branch: str) -> li
                 str(username or ""),
                 str(item.get("web_url", "")),
                 _optional_int(item.get("source_project_id")),
+                _timestamp(item.get("created_at")),
+                _timestamp(item.get("updated_at")),
+                _labels(item.get("labels")),
             )
         )
     return found
+
+
+def _labels(value: object) -> tuple[str, ...]:
+    """Label names of a merge request; GitLab sends names, or objects with ``name``."""
+    if not isinstance(value, list):
+        return ()
+    names = (item.get("name") if isinstance(item, Mapping) else item for item in value)
+    return tuple(str(name) for name in names if isinstance(name, str) and name)
 
 
 def list_notes(client: GitLabClient, iid: int) -> list[Note]:
@@ -548,7 +564,14 @@ def list_notes(client: GitLabClient, iid: int) -> list[Note]:
     for item in _paged(client, f"merge_requests/{iid}/notes", query):
         note_id = _optional_int(item.get("id"))
         if note_id is not None:
-            notes.append(Note(note_id, str(item.get("body") or "")))
+            notes.append(
+                Note(
+                    note_id,
+                    str(item.get("body") or ""),
+                    _timestamp(item.get("created_at")),
+                    item.get("system") is True,
+                )
+            )
     return notes
 
 
@@ -610,6 +633,12 @@ def upsert_note(client: GitLabClient, iid: int, body: str, marker: str) -> int:
         msg = "GitLab API did not return the created note"
         raise GitLabError(msg)
     return note_id
+
+
+def add_note(client: GitLabClient, iid: int, body: str) -> int | None:
+    """Add a note to merge request ``iid``; returns its id when GitLab says."""
+    payload = _request(client, "POST", f"merge_requests/{iid}/notes", body={"body": body})
+    return _optional_int(payload.get("id")) if isinstance(payload, Mapping) else None
 
 
 def set_labels(

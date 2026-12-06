@@ -1,0 +1,109 @@
+# The Kiro gate pipeline (docs/ci-gate.md). Keep it in a separate, locked project, for
+# example platform/kiro-ci-config, and set the central repository's "CI/CD configuration
+# file" to .gitlab-ci.yml@platform/kiro-ci-config, so a proposal can never weaken its gate.
+# tests/ci/test_pipeline_file.py checks every steersync command and option used here.
+workflow:
+  name: "kiro-gate:$GATE_KIND"
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
+      variables: { GATE_KIND: "mr" }
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables: { GATE_KIND: "housekeeping" }
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables: { GATE_KIND: "main" }
+    - when: never                      # no branch pipelines for proposal branches
+
+variables:
+  STEERSYNC_VERSION: "0.17.0"          # pin; change only through a reviewed merge request here
+  GIT_DEPTH: "0"                       # small text repository: exact merge base
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+  UV_LINK_MODE: "copy"
+  UV_DEFAULT_INDEX: "$CORPORATE_PYPI_URL"
+  UV_PYTHON_DOWNLOADS: "never"
+  STEERSYNC: "uvx --from steersync==${STEERSYNC_VERSION} steersync"
+
+default:
+  image: "$CORPORATE_REGISTRY/astral-sh/uv:python3.14-trixie-slim"
+  interruptible: true
+  timeout: 5m
+  retry:
+    max: 2
+    when: [runner_system_failure, stuck_or_timeout_failure, api_failure, scheduler_failure]
+    exit_codes: [3, 9]                 # git or GitLab API trouble, never a real finding
+  cache:
+    - key: "uv-steersync-$STEERSYNC_VERSION"
+      paths: [".uv-cache"]
+
+stages: [check, report, publish]
+
+mr:check:
+  stage: check
+  rules: [{ if: '$GATE_KIND == "mr"' }]
+  script:
+    - git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - $STEERSYNC ci mr
+        --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+        --target-ref "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        --source-branch "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"
+        --out reports/
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [reports/]
+    reports:
+      junit: reports/junit.xml
+      codequality: reports/gl-code-quality.json
+
+mr:report:
+  stage: report
+  needs: [{ job: "mr:check", artifacts: true }]
+  rules: [{ if: '$GATE_KIND == "mr"', when: always }]
+  allow_failure: true                  # a reporting outage must not block merging
+  script:
+    - $STEERSYNC ci report --summary reports/summary.json --mr "$CI_MERGE_REQUEST_IID"
+
+main:verify:
+  stage: check
+  resource_group: kiro-default-branch
+  interruptible: false
+  rules: [{ if: '$GATE_KIND == "main"' }]
+  script:
+    - $STEERSYNC ci main --out reports/
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths: [reports/]
+    reports:
+      junit: reports/junit.xml
+      codequality: reports/gl-code-quality.json
+
+main:publish:
+  stage: publish
+  resource_group: kiro-default-branch
+  interruptible: false
+  needs: ["main:verify"]
+  rules: [{ if: '$GATE_KIND == "main"' }]
+  script:
+    - $STEERSYNC ci catalogue --out public/
+  artifacts:
+    paths: [public/]
+
+main:on-failure:
+  stage: publish
+  interruptible: false
+  rules: [{ if: '$GATE_KIND == "main"', when: on_failure }]
+  script:
+    - $STEERSYNC ci open-issue --pipeline "$CI_PIPELINE_URL"
+
+housekeeping:
+  stage: check
+  resource_group: kiro-default-branch
+  interruptible: false
+  rules: [{ if: '$GATE_KIND == "housekeeping"' }]
+  script:
+    - $STEERSYNC ci housekeeping --report reports/housekeeping.md
+  artifacts:
+    when: always
+    paths: [reports/]

@@ -5,6 +5,10 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- CI gate phase 3 (docs/plans/kiro-ci-gate-build.md, tasks 11 and 12): `steersync ci housekeeping`, run from a pipeline schedule, closes proposals that a newer one of the same user and project supersedes, warns idle proposals with a note and the `kiro-gate::stale` label, closes them when still idle after `close_after_days` (never without notice), and removes the label when a proposal is active again; `--dry-run` changes nothing. New guide `docs/ci-gate.md`: the checks, `steersync-ci.yaml`, GitLab project settings, tokens, labels and the full pipeline file, which a test keeps in step with the commands.
+
 ## [0.16.0] - 2026-12-06
 
 ### Added

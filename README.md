@@ -127,6 +127,7 @@ for what each state means and how overwrites are protected.
 | [Validation reference](https://github.com/SCGIS-Wales/steersync/blob/main/docs/validation.md) | Every rule id and fix id. |
 | [Writing steering](https://github.com/SCGIS-Wales/steersync/blob/main/docs/steering.md) | Front matter reference and writing good steering. |
 | [Knowledge notes](https://github.com/SCGIS-Wales/steersync/blob/main/docs/knowledge.md) | The optional knowledge collection and Kiro knowledge bases. |
+| [The CI gate](https://github.com/SCGIS-Wales/steersync/blob/main/docs/ci-gate.md) | `steersync ci`: the GitLab pipeline that checks every proposal to the central repository, and how to set it up. |
 | [Central repository layout](https://github.com/SCGIS-Wales/steersync/blob/main/docs/central-layout.md) | How the central repository is organised, with a worked example. |
 | [Architecture](https://github.com/SCGIS-Wales/steersync/blob/main/docs/architecture.md) | The modules and how data flows through them. |
 
