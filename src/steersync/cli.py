@@ -20,6 +20,7 @@ from steersync import (
     kiro_version,
     lint_output,
     plan_flow,
+    progress_ui,
     registry,
     setup_plan,
     sync,
@@ -154,17 +155,19 @@ def pull(
         config = _hook_budget(config)
         _maybe_check_kiro(config, root)
     try:
-        result = sync.pull(
-            config,
-            workspace_root=root,
-            include_workspace=workspace,
-            include_global=include_global,
-            remote_url=remote_url,
-            force=force,
-            dry_run=dry_run,
-            strict=strict or None,
-            collections=collections or None,
-        )
+        with progress_ui.command_bar(config, "pull", quiet=quiet, as_json=as_json) as on_tick:
+            result = sync.pull(
+                config,
+                workspace_root=root,
+                include_workspace=workspace,
+                include_global=include_global,
+                remote_url=remote_url,
+                force=force,
+                dry_run=dry_run,
+                strict=strict or None,
+                collections=collections or None,
+                on_tick=on_tick,
+            )
     except (SteersyncError, OSError) as exc:
         _soft_failure(exc, soft=best_effort, label="steering pull skipped")
         return
@@ -268,17 +271,19 @@ def push(
         return
     registry.register(env, root, "command")
     try:
-        result = sync.push(
-            config,
-            workspace_root=root,
-            env=env,
-            remote_url=remote_url,
-            scope="global" if scope == "global" else "workspace",
-            dry_run=dry_run,
-            run_lint=not no_lint,
-            message=message,
-            collections=collections or None,
-        )
+        with progress_ui.command_bar(config, "push", quiet=quiet, as_json=as_json) as on_tick:
+            result = sync.push(
+                config,
+                workspace_root=root,
+                env=env,
+                remote_url=remote_url,
+                scope="global" if scope == "global" else "workspace",
+                dry_run=dry_run,
+                run_lint=not no_lint,
+                message=message,
+                collections=collections or None,
+                on_tick=on_tick,
+            )
     except (SteersyncError, OSError) as exc:
         _soft_failure(exc, soft=from_hook and not strict, label="steering sync skipped")
         return

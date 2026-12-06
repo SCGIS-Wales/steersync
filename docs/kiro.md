@@ -98,7 +98,8 @@ installing (the Python constraint matters: uvx otherwise uses its default interp
 server exits before Kiro connects when that is older than 3.14), and it
 auto approves only the read only tools. The server is built on the MCP Python SDK v2
 (`MCPServer`, specification 2026-07-28): every tool returns a typed report with an output
-schema, failures are error results the agent can read, pull and push report progress, and
+schema, failures are error results the agent can read, pull and push report progress as a
+percentage of 100 (the same phases and git percentages as the command line bar), and
 tools carry titles and read only, destructive and idempotent hints. A forced pull overwrites
 local edits, so the server asks the user first (elicitation) when the client supports it and
 otherwise needs `confirm: true`. The server tells the agent which tool answers

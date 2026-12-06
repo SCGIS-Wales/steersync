@@ -8,14 +8,31 @@ state, so ``review``). Pull steps apply the central configuration and keep local
 take part are not steps; :func:`skipped` explains them.
 """
 
-from collections.abc import Mapping, Sequence
+import contextlib
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Literal
 
 from steersync import fleet
 from steersync.fleet import Outcome, RepoStatus
 from steersync.plan import Plan, Step, StepResult
+from steersync.progress import OnTick
 
 Action = Literal["push", "pull"]
+# Opens the progress bar of one step from its action and short path; None: no bar.
+OpenBar = Callable[[Action, str], AbstractContextManager[OnTick | None]]
+
+
+def _no_bar(action: Action, path: str) -> AbstractContextManager[OnTick | None]:
+    del action, path
+    return contextlib.nullcontext(None)
+
+
+def _with_bar(
+    open_bar: OpenBar, action: Action, path: str, run: Callable[[OnTick | None], Outcome]
+) -> Outcome:
+    with open_bar(action, path) as on_tick:
+        return run(on_tick)
 
 
 def _short(path: str, home: str) -> str:
@@ -28,7 +45,9 @@ def _result(step_id: str, outcome: Outcome, sink: list[Outcome]) -> StepResult:
     return StepResult(step_id, outcome.status in {"done", "dry-run"}, detail)
 
 
-def _push_step(row: RepoStatus, env: Mapping[str, str], sink: list[Outcome], home: str) -> Step:
+def _push_step(
+    row: RepoStatus, env: Mapping[str, str], sink: list[Outcome], home: str, open_bar: OpenBar
+) -> Step:
     step_id = f"push:{_short(row.path, home)}"
     return Step(
         id=step_id,
@@ -38,12 +57,26 @@ def _push_step(row: RepoStatus, env: Mapping[str, str], sink: list[Outcome], hom
         risk="review",
         default=row.state in {"local-ahead", "diverged"},
         done=False,
-        apply=lambda: _result(step_id, fleet.push_one(row, env, dry_run=False), sink),
+        apply=lambda: _result(
+            step_id,
+            _with_bar(
+                open_bar,
+                "push",
+                _short(row.path, home),
+                lambda on_tick: fleet.push_one(row, env, dry_run=False, on_tick=on_tick),
+            ),
+            sink,
+        ),
     )
 
 
 def _pull_steps(
-    row: RepoStatus, env: Mapping[str, str], sink: list[Outcome], home: str, overwrite: bool
+    row: RepoStatus,
+    env: Mapping[str, str],
+    sink: list[Outcome],
+    home: str,
+    overwrite: bool,
+    open_bar: OpenBar,
 ) -> list[Step]:
     pull_id = f"pull:{_short(row.path, home)}"
     kept = f", {len(row.conflicts)} local edit(s) kept" if row.conflicts else ""
@@ -56,9 +89,7 @@ def _pull_steps(
             risk="safe",
             default=True,
             done=False,
-            apply=lambda: _result(
-                pull_id, fleet.pull_one(row, env, overwrite=False, dry_run=False), sink
-            ),
+            apply=lambda: _result(pull_id, _pull(row, env, home, open_bar, overwrite=False), sink),
         )
     ]
     if row.conflicts:
@@ -73,11 +104,24 @@ def _pull_steps(
                 default=overwrite,
                 done=False,
                 apply=lambda: _result(
-                    over_id, fleet.pull_one(row, env, overwrite=True, dry_run=False), sink
+                    over_id, _pull(row, env, home, open_bar, overwrite=True), sink
                 ),
             )
         )
     return steps
+
+
+def _pull(
+    row: RepoStatus, env: Mapping[str, str], home: str, open_bar: OpenBar, *, overwrite: bool
+) -> Outcome:
+    return _with_bar(
+        open_bar,
+        "pull",
+        _short(row.path, home),
+        lambda on_tick: fleet.pull_one(
+            row, env, overwrite=overwrite, dry_run=False, on_tick=on_tick
+        ),
+    )
 
 
 def build_fleet_plan(
@@ -88,17 +132,21 @@ def build_fleet_plan(
     sink: list[Outcome],
     overwrite: bool = False,
     home: str = "",
+    open_bar: OpenBar = _no_bar,
 ) -> Plan:
-    """One step per eligible repository (and an overwrite step for local edits)."""
+    """One step per eligible repository (and an overwrite step for local edits).
+
+    ``open_bar`` opens a progress bar around each step as it runs.
+    """
     reason = fleet.push_reason if action == "push" else fleet.pull_reason
     steps: list[Step] = []
     for row in rows:
         if reason(row) is not None:
             continue
         if action == "push":
-            steps.append(_push_step(row, env, sink, home))
+            steps.append(_push_step(row, env, sink, home, open_bar))
         else:
-            steps.extend(_pull_steps(row, env, sink, home, overwrite))
+            steps.extend(_pull_steps(row, env, sink, home, overwrite, open_bar))
     return Plan(f"fleet {action}", tuple(steps))
 
 

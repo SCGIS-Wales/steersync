@@ -5,11 +5,13 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 import pytest
 from mcp import Client
 from mcp import types as mcp_types
 
 from steersync import mcp_server, mcp_tools
+from steersync.progress import Tick
 from tests.conftest import PROJECT_SLUG
 
 Elicitation = Callable[[Any, mcp_types.ElicitRequestParams], Awaitable[mcp_types.ElicitResult]]
@@ -84,6 +86,7 @@ def test_tools_round_trip(in_project: Path) -> None:
     assert progress[0][2] == "refreshing the central repository"
     assert progress[-1][2] is not None
     assert progress[-1][2].startswith("applied")
+    assert progress[-1][:2] == (100, 100)
     (in_project / ".kiro" / "steering" / "api.md").write_text("# API\n\nRules.\n")
     diff = structured(call("diff_kiro_config", {"cwd": str(in_project)}))
     assert diff["project"] == PROJECT_SLUG
@@ -99,7 +102,11 @@ def test_tools_round_trip(in_project: Path) -> None:
     push_progress: list[tuple[float, float | None, str | None]] = []
     done = structured(call("push_kiro_config", {"message": "via mcp"}, progress=push_progress))
     assert done["status"] == "pushed"
-    assert [p[0] for p in push_progress] == [0, 1, 2, 3, 4]
+    values = [p[0] for p in push_progress]
+    assert values == sorted(set(values))  # every notification grows, as the specification asks
+    assert values[0] == 0
+    assert push_progress[-1][:2] == (100, 100)
+    assert push_progress[-1][2] == f"pushed {done['branch']}"
     collections = structured(call("list_kiro_collections"))
     assert collections["workspace"] == str(in_project.resolve())
     doctor = structured(call("doctor_kiro_config"))
@@ -163,13 +170,39 @@ def test_forced_pull_asks_through_elicitation(in_project: Path) -> None:
     assert never == []
 
 
+PULL = {"refresh": 60, "apply": 40}
+
+
 def test_progress_bridge_never_fails_the_operation() -> None:
     class Broken:
         async def report_progress(self, *_: object) -> None:
             raise RuntimeError("client went away")
 
-    report = mcp_server._progress_bridge(Broken())  # type: ignore[arg-type]
-    report(1, 2, "outside a worker thread")  # no event loop: swallowed
+    report = mcp_server._progress_bridge(Broken(), PULL, {})  # type: ignore[arg-type]
+    report(Tick("refresh", None, "outside a worker thread"))  # no event loop: swallowed
+
+
+def test_progress_bridge_reports_percentages_of_100() -> None:
+    sent: list[tuple[float, float | None, str | None]] = []
+
+    class Recording:
+        async def report_progress(
+            self, progress: float, total: float | None = None, message: str | None = None
+        ) -> None:
+            sent.append((progress, total, message))
+
+    async def run() -> None:
+        report = mcp_server._progress_bridge(Recording(), PULL, {})  # type: ignore[arg-type]
+
+        def work() -> None:
+            report(Tick("refresh", 0.5, "receiving objects"))
+            report(Tick("refresh", 0.5, "receiving objects"))  # no growth: not sent
+            report(Tick("apply", 1.0, "applied 1 change(s)"))
+
+        await anyio.to_thread.run_sync(work)
+
+    asyncio.run(run())
+    assert sent == [(30, 100, "receiving objects"), (100, 100, "applied 1 change(s)")]
 
 
 def test_tool_logic_without_the_protocol(in_project: Path) -> None:

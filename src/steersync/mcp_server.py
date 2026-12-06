@@ -24,7 +24,8 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Awaitable, Callable, MutableMapping
+import time
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from typing import Annotated, Any, Literal, NamedTuple
 
 import anyio
@@ -43,10 +44,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, JsonValue, create_model
 
-from steersync import __version__, mcp_plans, mcp_tools
+from steersync import __version__, mcp_plans, mcp_tools, progress
 from steersync.errors import SteersyncError
 from steersync.logging_utils import configure_logging
 from steersync.plan import default_selection, pending
+from steersync.progress import Meter, OnTick, Tick
 
 log = logging.getLogger(__name__)
 
@@ -137,12 +139,25 @@ def _approved(outcome: ElicitationResult[ForceConfirmation]) -> bool:
     return data is True or (isinstance(data, ForceConfirmation) and data.overwrite)
 
 
-def _progress_bridge(ctx: Context) -> mcp_tools.Progress:
-    """Forward progress from the worker thread to the client (a no op without a token)."""
+def _progress_bridge(
+    ctx: Context, weights: Mapping[str, float], expected: Mapping[str, float]
+) -> OnTick:
+    """Forward ticks from the worker thread to the client as percentages (a no op without a
+    progress token). A notification is sent only when the percentage grows, as the
+    specification asks; a failing notification never fails the operation."""
+    meter: Meter | None = None
+    sent = -1
 
-    def report(done: int, total: int, message: str) -> None:
+    def report(tick: Tick) -> None:
+        nonlocal meter, sent
+        now = time.monotonic()
+        meter = progress.read(progress.advance(meter, tick, now), now, weights, expected)
+        value = round(100 * meter.shown)
+        if value <= sent:
+            return
+        sent = value
         try:
-            anyio.from_thread.run(ctx.report_progress, done, total or None, message)
+            anyio.from_thread.run(ctx.report_progress, value, 100, tick.message)
         except Exception:
             log.debug("progress notification failed", exc_info=True)
 
@@ -194,7 +209,7 @@ async def pull_kiro_config(
         force=force,
         dry_run=dry_run,
         collections=collections,
-        progress=_progress_bridge(ctx),
+        progress=functools.partial(_progress_bridge, ctx),
     )
     return await _run(work)
 
@@ -221,7 +236,7 @@ async def push_kiro_config(
         dry_run=dry_run,
         message=message,
         collections=collections,
-        progress=_progress_bridge(ctx),
+        progress=functools.partial(_progress_bridge, ctx),
     )
     return await _run(work)
 

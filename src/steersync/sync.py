@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Literal, NamedTuple, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
 
-from steersync import backups, gitlab, gitops, paths, proposal
+from steersync import backups, gitlab, gitops, paths, progress, proposal
 from steersync.config import CollectionConfig, Config, remote_host, validate_remote_url
 from steersync.errors import ConfigError, GitError, GitLabError, LintError, SyncConflictError
 from steersync.lint import LintReport, lint_snapshot, merge_reports, prefix_report
 from steersync.locking import exclusive_lock
+from steersync.progress import OnTick, Tick
 from steersync.proposal import ProposalText
 from steersync.retry import RetryEvent
 from steersync.steering import (
@@ -50,16 +51,69 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-# Progress callback: (completed steps, total steps, message). Used by the MCP server to
-# send progress notifications during long syncs; the CLI passes nothing.
-Progress = Callable[[int, int, str], None]
-
-
 _LINT_ERRORS_SHOWN = 10
+Action = Literal["push", "pull"]
 
 
-def _no_progress(done: int, total: int, message: str) -> None:
-    del done, total, message
+def _ignore(tick: Tick) -> None:
+    del tick
+
+
+def _timing_host(url: str) -> str:
+    """The key learned timings are kept under: the central host, or ``local``."""
+    try:
+        return remote_host(url) or "local"
+    except ConfigError:
+        return "local"
+
+
+def expected_seconds(config: Config, env: Mapping[str, str]) -> dict[str, float]:
+    """Expected seconds per phase for the central repository of ``config``: the configured
+    values, replaced by the durations learned for its host when ``ui.progress.learn``."""
+    base: dict[str, float] = dict(config.ui.progress.expected_seconds.items())
+    if not config.ui.progress.learn:
+        return base
+    timings = progress.load_timings(paths.timings_path(env))
+    return progress.expected_for(base, timings, _timing_host(config.remote.url))
+
+
+def phase_weights(config: Config, action: Action) -> dict[str, float]:
+    """The ordered phase weights of ``action``."""
+    weights = config.ui.progress.weights
+    chosen = weights.push if action == "push" else weights.pull
+    return dict(chosen.items())
+
+
+def _ticker(
+    config: Config, env: Mapping[str, str], url: str, action: Action, on_tick: OnTick | None
+) -> OnTick:
+    """``on_tick`` (or nothing) that, with ``ui.progress.learn``, also learns how long each
+    phase took against this central host."""
+    sink = on_tick or _ignore
+    if not config.ui.progress.learn:
+        return sink
+    path = paths.timings_path(env)
+    host = _timing_host(url)
+
+    def record(phase: progress.Phase, seconds: float) -> None:
+        progress.record_timing(path, f"{host}:{phase}", seconds)
+
+    return progress.learning(sink, phase_weights(config, action), record)
+
+
+def _git_progress(
+    emit: OnTick, phase: progress.Phase, direction: progress.Direction, listening: bool
+) -> gitops.GitProgress | None:
+    """git's progress as ticks of ``phase``; ``None`` (git stays quiet) without a listener."""
+    if not listening:
+        return None
+
+    def report(stage: str, fraction: float) -> None:
+        value = progress.transfer_fraction(stage, fraction, direction)
+        if value is not None:
+            emit(Tick(phase, value, stage.lower()))
+
+    return report
 
 
 class CollectionResult(NamedTuple):
@@ -174,7 +228,12 @@ def _cache_git_env(config: Config, env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _refresh_cache(
-    config: Config, env: Mapping[str, str], url: str, *, allow_offline: bool = False
+    config: Config,
+    env: Mapping[str, str],
+    url: str,
+    *,
+    allow_offline: bool = False,
+    on_progress: gitops.GitProgress | None = None,
 ) -> tuple[Path, str, bool]:
     """Refresh the cache clone and return its path, head commit and an offline flag.
 
@@ -185,7 +244,9 @@ def _refresh_cache(
     cache_dir = paths.cache_repo_dir(config, env, url)
     git_env = _cache_git_env(config, env)
     try:
-        gitops.ensure_cache_clone(config, url=url, cache_dir=cache_dir, env=git_env)
+        gitops.ensure_cache_clone(
+            config, url=url, cache_dir=cache_dir, env=git_env, on_progress=on_progress
+        )
     except GitError as exc:
         usable = (cache_dir / ".git").is_dir()
         if not (allow_offline and config.sync.offline_fallback and usable):
@@ -321,15 +382,25 @@ def pull(
     dry_run: bool = False,
     strict: bool | None = None,
     collections: Sequence[str] | None = None,
-    progress: Progress | None = None,
+    on_tick: OnTick | None = None,
 ) -> PullResult:
-    """Fetch the central repository and apply every selected collection locally."""
-    step = progress or _no_progress
+    """Fetch the central repository and apply every selected collection locally.
+
+    ``on_tick`` receives ``refresh`` (git's own percentages) and ``apply`` ticks, and last
+    ``Tick("apply", 1.0, ...)``.
+    """
     environment = _env(env)
     url = _central_url(config)
+    emit = _ticker(config, environment, url, "pull", on_tick)
     selected = config.select_collections(collections)
-    step(0, 1, "refreshing the central repository")
-    cache_dir, commit, offline = _refresh_cache(config, environment, url, allow_offline=True)
+    emit(Tick("refresh", None, "refreshing the central repository"))
+    cache_dir, commit, offline = _refresh_cache(
+        config,
+        environment,
+        url,
+        allow_offline=True,
+        on_progress=_git_progress(emit, "refresh", "receive", on_tick is not None),
+    )
     strict_pull = config.sync.strict_pull if strict is None else strict
     targets: list[_ScopeTarget] = []
     project_slug = "workspace"
@@ -374,9 +445,8 @@ def pull(
             project_of=project_slug,
         )
     results: list[CollectionResult] = []
-    total = 1 + len(targets)
-    for index, target in enumerate(targets, start=1):
-        step(index, total, f"applying the {target.scope} collections")
+    for index, target in enumerate(targets):
+        emit(Tick("apply", index / len(targets), f"applying the {target.scope} collections"))
         results.extend(
             _pull_scope(
                 target,
@@ -390,7 +460,7 @@ def pull(
                 workspace_root=workspace_root if target.scope == "workspace" else None,
             )
         )
-    step(total, total, f"applied {sum(r.plan.change_count for r in results)} change(s)")
+    emit(Tick("apply", 1.0, f"applied {sum(r.plan.change_count for r in results)} change(s)"))
     return PullResult(url, commit, tuple(results), dry_run, offline, taken)
 
 
@@ -593,12 +663,51 @@ def _push_unlocked(
     run_lint: bool = True,
     message: str | None = None,
     collections: Sequence[str] | None = None,
-    progress: Progress | None = None,
+    on_tick: OnTick | None = None,
 ) -> PushResult:
-    """Propose the selected local collections as one branch (and merge request) centrally."""
-    step = progress or _no_progress
+    """Propose the selected local collections as one branch (and merge request) centrally.
+
+    ``on_tick`` receives, in order, ``lint``, ``refresh`` (git's percentages), ``commit``,
+    ``transfer`` (git's percentages) and ``merge-request`` ticks, and last
+    ``Tick("merge-request", 1.0, ...)``, also when there is nothing to push.
+    """
     environment = _env(env)
     url = _central_url(config)
+    emit = _ticker(config, environment, url, "push", on_tick)
+    result = _propose(
+        config,
+        workspace_root=workspace_root,
+        environment=environment,
+        url=url,
+        remote_url=remote_url,
+        scope=scope,
+        dry_run=dry_run,
+        run_lint=run_lint,
+        message=message,
+        collections=collections,
+        emit=emit,
+        listening=on_tick is not None,
+    )
+    final = f"pushed {result.branch}" if result.status == "pushed" else result.message
+    emit(Tick("merge-request", 1.0, final))
+    return result
+
+
+def _propose(
+    config: Config,
+    *,
+    workspace_root: Path,
+    environment: Mapping[str, str],
+    url: str,
+    remote_url: str | None,
+    scope: Scope,
+    dry_run: bool,
+    run_lint: bool,
+    message: str | None,
+    collections: Sequence[str] | None,
+    emit: OnTick,
+    listening: bool,
+) -> PushResult:
     git_env = gitops.git_environment(environment)
     selected = config.select_collections(collections)
     names = tuple(selected)
@@ -656,7 +765,7 @@ def _push_unlocked(
 
     report: LintReport | None = None
     if run_lint:
-        step(0, 4, "linting the local collections")
+        emit(Tick("lint", None, "linting the local collections"))
         lint_root = workspace_root if scope == "workspace" else None
         report = merge_reports(
             prefix_report(
@@ -681,9 +790,15 @@ def _push_unlocked(
                 "pushing anyway: %d more lint error(s) (steersync lint)",
                 len(report.errors) - _LINT_ERRORS_SHOWN,
             )
+        emit(Tick("lint", 1.0, "linted the local collections"))
 
-    step(1, 4, "refreshing the central repository")
-    cache_dir, base_commit, _ = _refresh_cache(config, environment, url)
+    emit(Tick("refresh", None, "refreshing the central repository"))
+    cache_dir, base_commit, _ = _refresh_cache(
+        config,
+        environment,
+        url,
+        on_progress=_git_progress(emit, "refresh", "receive", listening),
+    )
     central_base = (
         _project_dir(config, cache_dir, project)
         if scope == "workspace"
@@ -742,6 +857,7 @@ def _push_unlocked(
             proposal=text,
         )
     if gitops.remote_branch_exists(config, url, branch, env=git_env):
+        emit(Tick("merge-request", None, "confirming the merge request"))
         mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
         return PushResult(
             "already-proposed",
@@ -770,6 +886,7 @@ def _push_unlocked(
     options = gitops.render_push_options(
         config, project=project, user=user, content_hash=digest, title=text.title
     )
+    emit(Tick("commit", None, "committing the proposal"))
     try:
         gitops.create_branch(
             config, cache_dir, branch, f"origin/{config.remote.default_branch}", env=cache_env
@@ -786,7 +903,6 @@ def _push_unlocked(
                 executable=executable_paths(item.local_dir, item.snapshot),
             )
             commit_paths.append(central_dir.relative_to(cache_dir).as_posix())
-        step(2, 4, "committing the proposal")
         commit = gitops.commit_paths(
             config,
             cache_dir,
@@ -808,9 +924,15 @@ def _push_unlocked(
                 report,
                 "no changes after staging",
             )
-        step(3, 4, f"pushing {branch}")
+        emit(Tick("transfer", None, f"pushing {branch}"))
         _, options_delivered = gitops.push_branch(
-            config, cache_dir, url=url, branch=branch, push_options=options, env=cache_env
+            config,
+            cache_dir,
+            url=url,
+            branch=branch,
+            push_options=options,
+            env=cache_env,
+            on_progress=_git_progress(emit, "transfer", "send", listening),
         )
     finally:
         # Always leave the cache on a clean default branch, even after a failed push.
@@ -821,8 +943,8 @@ def _push_unlocked(
             f"origin/{config.remote.default_branch}",
             env=cache_env,
         )
+    emit(Tick("merge-request", None, "confirming the merge request"))
     mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
-    step(4, 4, f"pushed {branch}")
     return PushResult(
         "pushed",
         project,
@@ -1147,16 +1269,26 @@ def refresh_central(
     *,
     refresh: bool = True,
     on_retry: Callable[[RetryEvent], None] | None = None,
+    on_tick: OnTick | None = None,
 ) -> CentralSnapshot:
     """Refresh (unless ``refresh`` is off and a cache exists) and list proposal branches.
 
     The caller holds :func:`central_lock`. An unreachable remote falls back to the cached
-    copy when ``sync.offline_fallback`` allows it, and the snapshot says so.
+    copy when ``sync.offline_fallback`` allows it, and the snapshot says so. ``on_tick``
+    receives ``refresh`` ticks with git's percentages.
     """
     cache_dir = paths.cache_repo_dir(config, env, url)
     git_env = _cache_git_env(config, env)
     if refresh or not (cache_dir / ".git").is_dir():
-        cache_dir, commit, offline = _refresh_cache(config, env, url, allow_offline=True)
+        if on_tick is not None:
+            on_tick(Tick("refresh", None, "refreshing the central repository"))
+        cache_dir, commit, offline = _refresh_cache(
+            config,
+            env,
+            url,
+            allow_offline=True,
+            on_progress=_git_progress(on_tick or _ignore, "refresh", "receive", bool(on_tick)),
+        )
     else:
         commit, offline = gitops.head_commit(config, cache_dir, env=git_env), False
     branches: tuple[str, ...] = ()
