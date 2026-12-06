@@ -41,6 +41,7 @@ from steersync.cli_fleet import EXIT_PARTIAL, fleet, global_option, wants_global
 from steersync.cli_options import plan_options
 from steersync.cli_plan import interaction_from, run_plan
 from steersync.config import (
+    ENV_CONFIG,
     LINT_PROFILES,
     CollectionConfig,
     Config,
@@ -451,8 +452,12 @@ def _status_text(
 
     from steersync.status_view import render_status  # noqa: PLC0415
 
+    env = dict(os.environ)
+    explicit = click.get_current_context().find_root().params.get("config_path")
+    if explicit is not None:  # --config wins inside collect as well
+        env[ENV_CONFIG] = str(explicit)
     report = fleet_core.collect(
-        [root] if root is not None else [], os.environ, refresh=True, include_global=include_global
+        [root] if root is not None else [], env, refresh=True, include_global=include_global
     )
     if not report.repositories:
         click.echo("no central repository configured; run: steersync setup")

@@ -203,6 +203,22 @@ def test_status_counts_proposals_and_lists_them_verbose(
     assert "kiro-config/acme/proposed/" in CliRunner().invoke(main, ["status", "-v"]).output
 
 
+def test_status_uses_the_config_option(
+    runner: CliRunner, in_project: Path, config_file: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other.yaml"
+    missing = tmp_path / "other-central.git"
+    text = config_file.read_text(encoding="utf-8")
+    other.write_text(
+        text.replace(str(in_project.parent / "central.git"), str(missing)), encoding="utf-8"
+    )
+    assert str(missing) in other.read_text(encoding="utf-8")
+    assert runner.invoke(main, ["status"]).exit_code == 0
+    result = runner.invoke(main, ["--config", str(other), "status"])
+    assert result.exit_code == 5, result.output
+    assert "other-central.git" in result.output
+
+
 def test_status_outside_a_repository_points_to_fleet(
     fleet_env: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
