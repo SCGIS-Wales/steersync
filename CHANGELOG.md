@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-06
+
 ### Added
 
 - `steersync new steering|skill|agent|hook|prompt NAME` writes a file that passes lint, with the inclusion mode asked for steering and an `evals/triggers.json` placeholder for skills.
