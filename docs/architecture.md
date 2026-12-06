@@ -8,43 +8,94 @@ Everything is expressed in terms of *collections*. A collection (`CollectionConf
 workspace directory, an optional global directory under the Kiro home, a directory in the
 central repository, the glob patterns that select files inside it and the lint profile that
 validates them. The packaged defaults define steering, specs, skills, agents, hooks,
-settings, sandbox, cli-settings, workflows, prompts, agents-md and kiroignore; nothing in the sync, lint or CLI code knows those names, so a new collection is
+settings, sandbox, cli-settings, workflows, prompts, agents-md, kiroignore, review and
+knowledge; nothing in the sync, lint or CLI code knows those names, so a new collection is
 configuration only.
 
 ```text
-cli.py          click commands; maps results and errors to output and exit codes
-cli_common.py   helpers shared by the command modules (workspace root, output, failures)
-cli_fleet.py    `steersync fleet` group: the application or the table, registry, status, doctor
-cli_fleet_actions.py  fleet push, pull and restore on the command line (one plan, one approval)
-fleet.py        three way classification, fleet collection, per repository push and pull
-fleet_view.py   the fleet application's view model: pure functions from a report to cells
-fleet_app.py    the full screen fleet application (the only Textual module; lazy, no logic)
-fleet_ui.py     the plain fleet table (rich; lazy), built from the fleet_view cells
-fleet_doctor.py registry, work tree, sync record, cache clone, lock and backup checks
-registry.py     the remembered repositories ($XDG_STATE_HOME/steersync/workspaces.json)
-discovery.py    finding repositories set up for steersync below a folder
-backups.py      verified backups before a forced overwrite, restore and pruning
-retry.py        one retry policy and loop for git and GitLab, with visible retry events
-locking.py      cross process exclusive lock around each cache clone
-mcp_tools.py    the operations behind the MCP tools, returning typed pydantic reports
-mcp_server.py   MCP adapter (needs the mcp extra): structured output, error results,
-                progress, elicitation for a forced pull, tool annotations
-sync.py         pull / push / status / merge_request orchestration over every collection
-  ├── gitops.py     hardened subprocess wrapper around git; URL and ref sanitising
-  ├── gitlab.py     merge requests through the GitLab REST API (standard library only)
-  ├── steering.py   FileSpec discovery, front matter, snapshots, change plans, atomic writes,
-  │                 executable bits, versioned sync record, line ending normalised hashes
-  ├── lint.py       lint profiles (steering, markdown, skill, agent, hooks, settings, prompt,
-  │                 workflow, kiroignore, json, generic) and the workspace auto load checks
-  ├── kiro_rules.py pure schema rules for hooks, agents, mcp/sandbox/cli settings, workflow
-  │                 recipes and .kiroignore
-  ├── practices.py  best practice warnings cited from the Kiro documentation
-  ├── paths.py      Kiro home, per collection directories, lock paths, cache, containment
-  └── config.py     layered YAML + environment configuration validated by pydantic
-hooks.py        pre-push hook installer, Kiro hook and mcp.json renderers
-kiro_version.py the Kiro V3 baseline check (kiro.min_cli_version) and its daily notice
-logging_utils.py text or JSON logging with secret redaction
-errors.py       exception types carrying exit codes
+Commands
+cli.py               click commands; maps results and errors to output and exit codes
+cli_common.py        helpers shared by the command modules (workspace root, output, failures)
+cli_options.py       the options every state changing command shares
+cli_plan.py          run a plan from a command's flags: --only/--skip/--profile, one approval
+cli_fix.py           `steersync lint --fix` and `--diff`: targets, the unsafe choice, apply, report
+cli_fleet.py         `steersync fleet` group: the application or the table, registry, status, doctor
+cli_fleet_actions.py fleet push, pull and restore on the command line (one plan, one approval)
+status_view.py       the text of `steersync status`: a summary per collection and the next step
+interaction.py       decide once per command whether steersync may prompt
+
+Plans (setup, init, fleet push and pull, MCP)
+plan.py              a plan of steps, shown once and approved once
+plan_flow.py         show a plan, ask once, back it up, apply it and say how to undo it
+plan_render.py       a plan as one table, and the results with the undo hint
+plan_select.py       the single checkbox that approves a plan (questionary, loaded on demand)
+setup.py             building blocks of `steersync setup`: checks, URL handling, files it writes
+setup_plan.py        detect what setup and init would change, and build it as one plan
+fleet_plan.py        fleet push and fleet pull as one plan: a step per repository
+mcp_plans.py         plans and fixes for the MCP server: propose, then apply after one approval
+
+Fleet
+fleet.py             three way classification, fleet collection, per repository push and pull
+fleet_view.py        the fleet application's view model: pure functions from a report to cells
+fleet_app.py         the full screen fleet application (the only Textual module; lazy, no logic)
+fleet_ui.py          the plain fleet table (rich; lazy), built from the fleet_view cells
+fleet_doctor.py      registry, work tree, sync record, cache clone, lock and backup checks
+registry.py          the remembered repositories ($XDG_STATE_HOME/steersync/workspaces.json)
+discovery.py         finding repositories set up for steersync below a folder
+backups.py           verified backups before a forced overwrite, restore and pruning
+
+Progress and time limits
+progress.py          one typed event (Tick), weighted phases and a meter that never goes back
+progress_ui.py       the command line progress bar of push and pull
+budget.py            how long a push can take at worst, and a configuration that fits a limit
+retry.py             one retry policy and loop for git and GitLab, with visible retry events
+locking.py           cross process exclusive lock around each cache clone
+
+MCP and Kiro
+mcp_tools.py         the operations behind the MCP tools, returning typed pydantic reports
+mcp_server.py        MCP adapter (needs the mcp extra): structured output, error results,
+                     progress, elicitation, a time budget per tool, serial writes per repository
+hooks.py             pre-push hook installer, Kiro hook and mcp.json renderers
+hook_output.py       keep what a Kiro session hook prints within hook.max_output_chars
+kiro_version.py      the Kiro V3 baseline check (kiro.min_cli_version) and its daily notice
+transport.py         the transport check of `steersync doctor`: how git reaches the central repository
+
+Sync core
+sync.py              pull / push / status / merge_request orchestration over every collection
+  ├── gitops.py      hardened subprocess wrapper around git; URL and ref sanitising, progress,
+  │                  process groups that end on a stop
+  ├── gitlab.py      merge requests through the GitLab REST API (standard library only)
+  ├── proposal.py    the title and description of a proposal: commit message and merge request
+  ├── steering.py    FileSpec discovery, front matter, snapshots, change plans, atomic writes,
+  │                  executable bits, versioned sync record, line ending normalised hashes
+  ├── paths.py       Kiro home, per collection directories, lock paths, cache, containment
+  └── config.py      layered YAML + environment configuration validated by pydantic
+
+Lint and fixes
+lint.py              lint profiles (steering, markdown, skill, agent, hooks, settings, prompt,
+                     workflow, kiroignore, review, knowledge, json, generic) and auto load checks
+lint_output.py       machine readable lint output: steersync's JSON document and SARIF 2.1.0
+kiro_rules.py        pure schema rules for hooks, agents, mcp/sandbox/cli settings, workflow
+                     recipes, .kiroignore and the reviewer files
+fm_rules.py          front matter, knowledge, skill name, duplicate rule and EARS checks
+kn_rules.py          lint rules for knowledge notes (profile knowledge)
+refs.py              Kiro file references: #[[file:path]], #[[file:path:N]], #[[file:path:A-B]]
+practices.py         best practice warnings cited from the Kiro documentation
+fixes/               `lint --fix`: recommend first, apply after approval, verify every fix
+  ├── engine.py      collect, choose, fix to a fixpoint, verify, write after one backup
+  ├── registry.py    the fix catalogue: every fixer, with its safety from configuration
+  ├── verify.py      prove that a fix keeps the meaning of the file before anything is written
+  ├── model.py       fixers and the fixes they produce
+  ├── diffing.py     unified diffs as git prints them
+  ├── frontmatter_fixes.py, json_fixes.py, markdown_fixes.py  steersync's own fixers
+  └── pymarkdown_bridge.py  PyMarkdown's fix mode on the Markdown body only
+schema/              pydantic models of agents, hooks, front matter and knowledge notes,
+                     exported as JSON Schema by `steersync schema export`
+
+Shared
+logging_utils.py     text or JSON logging with secret redaction
+errors.py            exception types carrying exit codes
+resources/           the packaged default configuration, templates and fleet.tcss
 ```
 
 ## Pull
