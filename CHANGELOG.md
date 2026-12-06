@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
 ### Changed
 
 - **Breaking:** one proposal branch, and so one merge request, per project and user. The default `branch.template` is now `kiro-config/{project}/{user}`: every push updates that branch (guarded by `--force-with-lease`) instead of opening a new branch and merge request for each new content. A push of content the branch already holds pushes nothing (`already-proposed`), and every push (also an identical one) replaces your `{user}-{hash}` branches from older versions. Add `-{hash}` to the template for the previous behaviour. `fleet` and `status` know which content is proposed from `proposals.json` in the state folder. Without a GitLab token the push line now says that steersync cannot close the replaced merge requests.
