@@ -115,10 +115,13 @@ FIXERS: tuple[Fixer, ...] = (
     fixer("md-ul-style", frozenset({"MD004"}), "one bullet style", demotable=True),
     fixer("md-hr-style", frozenset({"MD035"}), "one horizontal rule style", demotable=True),
     fixer("md-fence-style", frozenset({"MD048"}), "one code fence style", demotable=True),
+    # PyMarkdown's heading fix can also move an indented list item: safe only while the
+    # rendering is unchanged.
     fixer(
         "md-heading-space",
         frozenset({"MD019", "MD021", "MD023"}),
         "one space after # and headings at the left margin",
+        demotable=True,
     ),
     fixer("md-list-space", frozenset({"MD030"}), "one space after list markers"),
     fixer("md-quote-space", frozenset({"MD027"}), "one space after > in block quotes"),

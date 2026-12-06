@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 from click.testing import CliRunner
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from steersync import cli_fix
@@ -467,6 +467,7 @@ MARKDOWN = st.lists(
 ).map(lambda lines: "\n".join(lines) + "\n")
 
 
+@example("#  spaced\n  - nested\n- item\n  - nested\n")  # md-heading-space moved a list item
 @settings(max_examples=40, deadline=None)
 @given(MARKDOWN)
 def test_safe_markdown_fixes_keep_the_rendered_html(text: str) -> None:
