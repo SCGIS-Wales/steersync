@@ -5,6 +5,12 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-06
+
+### Changed
+
+- docs: README lists the platforms and installs a release with curl or wget (#60)
+
 ## [0.12.1] - 2026-12-06
 
 ### Changed
