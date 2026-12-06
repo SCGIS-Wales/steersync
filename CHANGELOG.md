@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-06
+
 ### Added
 
 - `steersync ci mr`, the CI gate for merge requests on the central repository (phase 1 of docs/plans/kiro-ci-gate-build.md): scope, layout allow list, junk files, secrets, lint and format with the fix command, Kiro hard limits, behind the target or conflicting, exact and near duplicates, and a quality score per file. Settings live in `steersync-ci.yaml` on the target branch (`steersync schema export --kind ci`). Reports: JUnit, GitLab Code Quality, SARIF, `summary.json`, `scores.json`, `duplicates.md`, `fixes.diff`. New exit codes 20, 21 and 22.
