@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-06
+
 ### Changed (breaking)
 
 - `steersync fleet` on a terminal opens a full screen application: one screen with the

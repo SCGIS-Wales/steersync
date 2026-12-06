@@ -257,7 +257,7 @@ def write_kiro_hook(
     return action
 
 
-def render_pre_commit_config(rev: str = "v0.11.0") -> str:
+def render_pre_commit_config(rev: str = "v0.12.0") -> str:
     """Render the ``.pre-commit-config.yaml`` snippet consumers add to their projects."""
     return (
         "repos:\n"
