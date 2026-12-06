@@ -111,7 +111,7 @@ def show_command(ctx: click.Context, central_path: str, as_json: bool) -> None:
     receives = browse.receivers(location, selected[location.collection])
     raw = file.read_bytes()
     try:
-        content: str | None = None if b"\0" in raw else raw.decode("utf-8")
+        content: str | None = None if b"\0" in raw else raw.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError:
         content = None
     shallow = commit is not None and browse.history_cut_at(snapshot.cache_dir, commit)

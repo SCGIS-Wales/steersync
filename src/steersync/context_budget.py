@@ -81,7 +81,8 @@ def tokens_text(tokens: int, limits: Limits = DEFAULT_LIMITS) -> str:
 
 
 def _decode(raw: bytes) -> str:
-    return raw.decode("utf-8", errors="replace")
+    # CRLF and LF checkouts of the same file give the same estimate.
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _line_count(text: str) -> int:
