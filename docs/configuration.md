@@ -19,7 +19,7 @@ for the packaged defaults.
 | `STEERSYNC_LOG_LEVEL`, `STEERSYNC_LOG_FORMAT` | `logging.*` |
 | `STEERSYNC_STRICT` | `hook.strict` |
 | `STEERSYNC_GITLAB_API_URL`, `STEERSYNC_GITLAB_PROJECT` | `gitlab.api_url`, `gitlab.project` |
-| `GITLAB_TOKEN` (name set by `gitlab.token_env`) | Token with the `api` scope used only for merge requests |
+| `GITLAB_TOKEN` (name set by `gitlab.token_env`) | Token with the `api` scope for merge requests, and for git over HTTPS with `git.https_token_auth: true` |
 | `KIRO_HOME` | Location of `~/.kiro`, as honoured by kiro-cli |
 | `XDG_STATE_HOME` | Where the fleet registry and backups live (`$XDG_STATE_HOME/steersync`, default `~/.local/state/steersync`) |
 
@@ -55,6 +55,60 @@ collections:
 Every key is documented in `steersync config default`. A collection needs a `workspace_path`
 or a `global_path`; `central_dir` defaults to the collection name; enabled collections may not
 share a directory on either side.
+
+## Reaching the central repository
+
+`remote.url` takes two transports. `http://` is refused.
+
+| Transport | URL | How git authenticates |
+|---|---|---|
+| SSH | `git@gitlab.example.com:acme/kiro-config.git` or `ssh://git@gitlab.example.com/acme/kiro-config.git` | A key loaded into `ssh-agent`, or a key file named in `~/.ssh/config`. |
+| HTTPS | `https://gitlab.example.com/acme/kiro-config.git` | A git credential helper by default. With `git.https_token_auth: true`, the token in `$GITLAB_TOKEN`. |
+
+steersync turns off every git prompt, so a missing credential fails at once instead of waiting
+for input. The error then says what to do: sign in once through a credential helper, load an
+SSH key, or move to HTTPS when port 22 is blocked.
+
+### Token authentication over HTTPS
+
+Off by default. Turn it on when no credential helper is available, for example on a build
+agent or a remote workstation:
+
+```yaml
+git:
+  https_token_auth: true
+```
+
+Then export the token in the variable named by `gitlab.token_env` (`GITLAB_TOKEN` by default).
+GitLab needs the `write_repository` scope to push over HTTPS; the `api` scope, which merge
+requests already need, grants it as well. One token with `api` covers both.
+
+- The token is sent only to the host of `remote.url`, as an HTTP header that git scopes to that
+  host (`http.https://<host>/.extraHeader`).
+- It reaches git through the environment (`GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`),
+  never on the command line, so a process listing does not show it.
+- git's own trace redaction is forced on, and steersync masks authorization headers in logs
+  and error messages.
+- It is never written to a file. Nothing changes in your git configuration.
+
+`steersync doctor` prints one `transport` line: the scheme and host, where the credential
+comes from (a helper, the token, or `ssh-agent`), the proxy in effect, and whether
+`git ls-remote` reaches the default branch within `git.probe_timeout_seconds` (15 by default).
+
+### Proxies and a company certificate authority
+
+git and the GitLab API honour `HTTPS_PROXY` and `NO_PROXY`. git also reads `http.proxy` from
+your git configuration, which wins over the variable.
+
+When a proxy or the server presents a certificate from a company certificate authority:
+
+```bash
+# git: trust the company certificate authority for every HTTPS remote.
+git config --global http.sslCAInfo /etc/ssl/certs/corp-example-ca.pem
+
+# The GitLab API (merge requests): the same file for Python.
+export SSL_CERT_FILE=/etc/ssl/certs/corp-example-ca.pem
+```
 
 ## Reliability
 

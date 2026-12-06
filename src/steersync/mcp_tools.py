@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from steersync import gitlab, gitops, kiro_version, registry, sync
+from steersync import gitlab, gitops, kiro_version, registry, sync, transport
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.lint import lint_paths, lint_workspace, merge_reports
@@ -165,6 +165,9 @@ class DoctorReport(_Report):
     config: str = Field(description="Configuration file in use, or 'packaged defaults'")
     remote: str = Field(description="Central repository URL with credentials redacted")
     gitlab_token: bool = Field(description="True when the GitLab token variable is set")
+    transport: str = Field(
+        description="Scheme and host, credential source, proxy and reachability of the central"
+    )
     workspace: str | None
     origin: str | None
     project: str | None
@@ -390,6 +393,7 @@ def doctor(cwd: str | None = None) -> DoctorReport:
         config=str(config.source_file or "packaged defaults"),
         remote=gitops.redact_url(config.remote.url) or "(unset)",
         gitlab_token=gitlab.token_available(config, env),
+        transport=transport.transport_line(config, env),
         workspace=str(root) if root else None,
         origin=gitops.redact_url(origin) if origin else None,
         project=gitops.project_slug(origin) if origin else None,

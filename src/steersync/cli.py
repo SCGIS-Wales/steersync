@@ -22,6 +22,7 @@ from steersync import (
     registry,
     setup_plan,
     sync,
+    transport,
 )
 from steersync import fleet as fleet_core
 from steersync import schema as schema_models
@@ -1255,6 +1256,7 @@ def doctor(ctx: click.Context, kiro_only: bool, strict: bool, as_json: bool) -> 
     click.echo(f"remote: {gitops.redact_url(config.remote.url) or '(unset)'}")
     token_state = "set" if gitlab.token_available(config, env) else "not set"
     click.echo(f"gitlab token: {config.gitlab.token_env} {token_state}")
+    click.echo(f"transport: {transport.transport_line(config, env)}")
     click.echo(f"collections: {', '.join(config.enabled_collections()) or '(none)'}")
     for name, collection in config.enabled_collections().items():
         global_dir = global_collection_dir(collection, env)

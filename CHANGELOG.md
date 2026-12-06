@@ -19,6 +19,17 @@ Keep a Changelog and the project uses semantic versioning.
 
 - `steersync fleet status --json` gives each repository a `proposals` list: every open
   proposal branch of its project on the central repository.
+- `git.https_token_auth` (off by default): git over HTTPS authenticates with the token in
+  `$GITLAB_TOKEN`, sent as an HTTP header to the central host only. It reaches git through
+  the environment, never the command line, and logs mask it.
+- `steersync doctor` and the `doctor_kiro_config` MCP tool report the transport: scheme and
+  host, credential source, proxy, and whether `git ls-remote` reaches the central repository
+  within `git.probe_timeout_seconds`.
+
+### Changed
+
+- A git failure caused by a missing or refused credential, a refused SSH key or a blocked
+  port 22 says what to do next, and is never retried.
 
 ### Fixed
 

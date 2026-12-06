@@ -341,6 +341,11 @@ class GitConfig(_Strict):
     retries: int = Field(default=2, ge=0, le=10)
     retry_backoff_seconds: float = Field(default=2.0, ge=0, le=60)
     retry_max_backoff_seconds: float = Field(default=30.0, ge=0, le=600)
+    # Authenticate git over HTTPS with the token in gitlab.token_env, sent as an HTTP
+    # header to the central host only (through the environment, never the command line).
+    https_token_auth: bool = False
+    # Time limit of the git ls-remote that steersync doctor runs against the central host.
+    probe_timeout_seconds: int = Field(default=15, ge=1, le=300)
 
     @field_validator("binary")
     @classmethod

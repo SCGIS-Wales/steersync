@@ -73,6 +73,23 @@ def test_doctor(runner: CliRunner, in_project: Path) -> None:
     assert result.exit_code == 0
     assert f"project slug: {PROJECT_SLUG}" in result.output
     assert "origin: ssh://***@gitlab.example.com" in result.output
+    assert "transport: local path, credential: not needed, proxy: none, reach: ok" in (
+        result.output
+    )
+
+
+def test_doctor_names_an_unreachable_central(
+    runner: CliRunner, in_project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "missing.yaml"
+    config.write_text(
+        f"remote:\n  url: {tmp_path / 'missing.git'}\n  allow_local: true\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("STEERSYNC_CONFIG", str(config))
+    result = runner.invoke(main, ["doctor"])
+    assert result.exit_code == 0
+    assert "transport: local path" in result.output
+    assert "reach: failed (" in result.output
 
 
 def test_doctor_outside_repo(

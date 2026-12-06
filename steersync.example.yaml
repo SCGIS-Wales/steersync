@@ -22,6 +22,8 @@ git:
   retries: 2
   retry_backoff_seconds: 2.0
   retry_max_backoff_seconds: 30.0
+  https_token_auth: false       # true: git over HTTPS uses the token in gitlab.token_env
+  probe_timeout_seconds: 15     # time limit of the reachability check in steersync doctor
 
 branch:
   template: "kiro-config/{project}/{user}-{hash}"
