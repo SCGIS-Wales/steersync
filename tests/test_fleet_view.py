@@ -18,6 +18,7 @@ from steersync.fleet_view import (
     detail_lines,
     headline,
     layout,
+    merge_request_links,
     overwrite_lines,
     proposal_cell,
     pull_cell,
@@ -228,7 +229,7 @@ def test_detail_lines() -> None:
     assert lines[:3] == ["~/code/app", "acme/app", "2 files to push, none to pull"]
     assert "steering" in lines
     assert "  push add    a.md" in lines
-    assert lines[-1] == "1 open proposal"
+    assert lines.index("1 open proposal") < lines.index("steering")
     assert detail_lines(gone, "")[-1] == "path no longer exists"
     failed = detail_lines(app, "", run=RowRun("failed", 1.0, "git push failed"))
     assert "✗ failed: git push failed" in failed
@@ -241,7 +242,11 @@ def test_detail_lines() -> None:
         }
     )
     lines = detail_lines(mr, "")
-    assert "merge request !9 (m opens)" in lines
+    assert "merge request !9 (m opens, u copies)" in lines
+    # The link comes before the file list, so a long list never pushes it out of sight.
+    url = "https://gitlab.example.com/acme/configs/-/merge_requests/9"
+    assert lines.index(url) == lines.index("merge request !9 (m opens, u copies)") + 1
+    assert all(not line.startswith("  push") for line in lines[: lines.index(url)])
     assert "offline: cached copy, push and pull are disabled" in lines
     assert "2 files to push, none to pull, 1 changed on both sides" in lines
     short = detail_lines(app, "", limit=4)
@@ -274,6 +279,13 @@ def test_batch_helpers() -> None:
     ]
     assert toast_text("push", outcomes) == "Pushed 1 · failed 1 · skipped 1"
     assert toast_text("pull", outcomes[:1]) == "Pulled 1"
+    url = "https://gitlab.example.com/acme/configs/-/merge_requests/9"
+    linked = [
+        outcomes[0].model_copy(update={"path": "/home/jdoe/work/app", "merge_request": url}),
+        outcomes[1].model_copy(update={"merge_request": url}),  # failed: not offered
+        outcomes[2],
+    ]
+    assert merge_request_links(linked) == [f"app: {url}"]
     assert (
         status_text("push", 1, 3, app, "writing objects") == "Pushing 1 of 3  app: writing objects"
     )

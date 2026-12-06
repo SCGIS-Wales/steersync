@@ -973,6 +973,30 @@ def remote_head_oid(
     return first[0].split()[0] if first else None
 
 
+def fetch_branch(
+    config: Config,
+    repo: Path,
+    *,
+    url: str,
+    branch: str,
+    into: str,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Fetch ``refs/heads/<branch>`` of ``url`` into the local ref ``into`` (forced)."""
+    run_git(
+        config,
+        ["fetch", "--quiet", "--no-tags", "--", url, f"+refs/heads/{branch}:{into}"],
+        cwd=repo,
+        env=env,
+        retries=config.git.retries,
+    )
+
+
+def tree_of(config: Config, repo: Path, rev: str, env: Mapping[str, str] | None = None) -> str:
+    """The tree id of commit ``rev``."""
+    return run_git(config, ["rev-parse", f"{rev}^{{tree}}"], cwd=repo, env=env).stdout.strip()
+
+
 def ensure_cache_clone(
     config: Config,
     *,
@@ -1166,6 +1190,7 @@ def push_branch(
     push_options: Sequence[str],
     env: Mapping[str, str] | None = None,
     on_progress: GitProgress | None = None,
+    lease: str | None = None,
 ) -> tuple[GitResult, bool]:
     """Push ``branch`` to ``url`` with the given push options.
 
@@ -1173,9 +1198,14 @@ def push_branch(
     them, so the push is retried once without options. The second element of the
     result says whether the options were delivered. ``on_progress`` receives git's
     progress while the push runs.
+
+    ``lease`` replaces the remote branch only while it still points at that commit
+    (``--force-with-lease``); ``""`` requires that the branch does not exist yet. ``None``
+    is an ordinary push.
     """
     refspec = f"refs/heads/{branch}:refs/heads/{branch}"
-    args = ["push", _verbosity(on_progress), "--no-verify"]
+    force = [] if lease is None else [f"--force-with-lease=refs/heads/{branch}:{lease}"]
+    args = ["push", _verbosity(on_progress), "--no-verify", *force]
     for option in push_options:
         args.extend(["--push-option", option])
     args.extend(["--", url, refspec])
@@ -1194,7 +1224,7 @@ def push_branch(
         log.warning("remote does not accept push options; pushing without them")
         retry = run_git(
             config,
-            ["push", _verbosity(on_progress), "--no-verify", "--", url, refspec],
+            ["push", _verbosity(on_progress), "--no-verify", *force, "--", url, refspec],
             cwd=repo,
             env=env,
             retries=config.git.retries,

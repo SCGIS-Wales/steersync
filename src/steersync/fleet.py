@@ -16,7 +16,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
-from steersync import gitlab, gitops, sync
+from steersync import gitlab, gitops, proposal_state, sync
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.progress import OnTick
@@ -254,7 +254,24 @@ def _proposals(snapshot: sync.CentralSnapshot, config: Config, project: str) -> 
     return tuple(b for b in snapshot.branches if b.startswith(prefix))
 
 
-def _proposal(proposals: Iterable[str], config: Config, digest: str) -> str | None:
+def _proposal(
+    proposals: Iterable[str],
+    config: Config,
+    digest: str,
+    *,
+    url: str = "",
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """The proposal branch that holds exactly the local content (``digest``), if any.
+
+    A hashed branch name says so itself. A stable branch (one per project and user) does
+    when this machine recorded ``digest`` as the last content it proposed there.
+    """
+    if config.branch.stable:
+        return next(
+            (b for b in proposals if proposal_state.recorded_digest(env or {}, url, b) == digest),
+            None,
+        )
     short = digest[: config.branch.hash_length]
     return next((b for b in proposals if short in b), None)
 
@@ -269,7 +286,7 @@ def _repo_status(
         )
         diff = three_way(view.collections)
         proposals = _proposals(snapshot, prepared.config, prepared.project)
-        proposal = _proposal(proposals, prepared.config, view.digest)
+        proposal = _proposal(proposals, prepared.config, view.digest, url=prepared.url, env=env)
         state = classify(diff.push, diff.pull, len(diff.conflicts), proposed=proposal is not None)
     except SteersyncError as exc:
         return RepoStatus(

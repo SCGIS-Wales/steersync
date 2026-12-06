@@ -133,7 +133,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25  # Windows runs the suite in about 13 minutes
+    timeout-minutes: 30  # Windows is the slowest; the suite runs in parallel (pytest-xdist)
     strategy:
       fail-fast: false
       matrix:
@@ -161,8 +161,33 @@ jobs:
         run: |
           git config --global user.name "CI"
           git config --global user.email "ci@example.com"
+      - name: Speed up the Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The tests make many small files and git processes, which is slow on hosted
+          # Windows runners (actions/runner-images#7320). The runner is a throwaway VM:
+          # keep Defender's real-time scan off the workspace, the temp folder, git and
+          # Python (best effort: some images refuse), and put temp files on D:, which is
+          # faster than the C: default.
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+            Add-MpPreference -ExclusionProcess git.exe, python.exe -ErrorAction Stop
+          } catch {
+            Write-Warning "Defender exclusions not applied: $_"
+          }
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Run tests with coverage
-        run: uv run pytest --cov --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
+        # One worker per CPU; worksteal evens out the slow git-heavy test files. The
+        # benchmark tests measure wall clock time, so they run next, on their own.
+        run: >-
+          uv run pytest -n auto --dist worksteal -m "not benchmark" --cov
+          --junitxml=junit.xml
+      - name: Run the benchmark tests
+        run: >-
+          uv run pytest -m benchmark --cov --cov-append --cov-report=xml
+          --cov-report=term-missing --junitxml=junit-benchmark.xml
       - name: Per module coverage gates
         run: |
           uv run coverage json -q -o coverage.json
@@ -175,6 +200,7 @@ jobs:
           path: |
             coverage.xml
             junit.xml
+            junit-benchmark.xml
           retention-days: 14
 
   test-lowest:

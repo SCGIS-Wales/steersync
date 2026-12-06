@@ -5,6 +5,15 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** one proposal branch, and so one merge request, per project and user. The default `branch.template` is now `kiro-config/{project}/{user}`: every push updates that branch (guarded by `--force-with-lease`) instead of opening a new branch and merge request for each new content. A push of content the branch already holds pushes nothing (`already-proposed`), and every push (also an identical one) replaces your `{user}-{hash}` branches from older versions. Add `-{hash}` to the template for the previous behaviour. `fleet` and `status` know which content is proposed from `proposals.json` in the state folder. Without a GitLab token the push line now says that steersync cannot close the replaced merge requests.
+- `steersync fleet` shows the merge request link after a push: in the toast (20 seconds), on the status line until the next action, and first in the detail pane, where a click opens it. `m` opens it (now in the footer) and `u` copies it.
+
+### Fixed
+
+- The CI gate's R13 timing test allows for slower Windows runners. The Windows test job was being cancelled after 25 minutes: the suite now runs in parallel (pytest-xdist) on every runner, with temp files on the Windows runner's D: drive.
+
 ## [0.17.0] - 2026-12-06
 
 ### Added

@@ -27,8 +27,10 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Container, Horizontal, Vertical
+from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
+from textual.style import Style
 from textual.widgets import Button, DataTable, Footer, Input, ProgressBar, RichLog, Static
 
 from steersync import fleet_view, gitops
@@ -42,6 +44,10 @@ log = logging.getLogger(__name__)
 REFRESH_SECONDS = 0.2
 COLUMN_KEYS = ("mark", "repository", "state", "push", "pull", "proposal")
 LOG_FORMAT = "%(levelname)s %(name)s: %(message)s"
+DEFAULT_TOAST_SECONDS = 5
+LINK_TOAST_SECONDS = 20  # long enough to read, click or copy a merge request link
+# A click on the link in the detail pane opens it, as m does.
+LINK_STYLE = Style(underline=True, bold=True) + Style.from_meta({"@click": "app.merge_request"})
 
 
 class Deps(NamedTuple):
@@ -122,7 +128,8 @@ class FleetApp(App[list[Outcome]]):
         Binding("slash", "filter", "filter", key_display="/"),
         Binding("g", "global", "global"),
         Binding("r", "refresh", "refresh"),
-        Binding("m", "merge_request", "merge request", show=False),
+        Binding("m", "merge_request", "open MR"),
+        Binding("u", "copy_merge_request", "copy MR link", show=False),
         Binding("y", "copy_rerun", "copy rerun", show=False),
         Binding("L", "log", "log", show=False),
         Binding("question_mark", "help", "help", key_display="?"),
@@ -256,7 +263,13 @@ class FleetApp(App[list[Outcome]]):
         return fleet_view.detail_lines(row, self.deps.home, run=self.view.runs.get(row.path))
 
     def _draw_detail(self) -> None:
-        self.query_one("#detail", Static).update("\n".join(self._detail()))
+        row = self._cursor_row()
+        link = row.merge_request if row is not None else None
+        lines = [
+            Content(line).stylize(LINK_STYLE) if link and line == link else Content(line)
+            for line in self._detail()
+        ]
+        self.query_one("#detail", Static).update(Content("\n").join(lines))
 
     def on_data_table_row_highlighted(self) -> None:
         self._draw_detail()
@@ -405,8 +418,15 @@ class FleetApp(App[list[Outcome]]):
         self.batch = None
         text = fleet_view.toast_text(batch.action, outcomes)
         failed = any(o.status == "failed" for o in outcomes)
-        self.notify(text, severity="error" if failed else "information")
-        self.query_one("#status", Static).update(text)
+        links = fleet_view.merge_request_links(outcomes)
+        # The links stay in the toast long enough to read and on the status line until the
+        # next action; the detail pane, m (open) and u (copy) keep them after that.
+        self.notify(
+            "\n".join([text, *links]),
+            severity="error" if failed else "information",
+            timeout=LINK_TOAST_SECONDS if links else DEFAULT_TOAST_SECONDS,
+        )
+        self.query_one("#status", Static).update("  ".join([text, *links]))
         self.view = fleet_view.after_batch(self.view, report or self.view.report)
         self.refresh_bindings()
         self._draw()
@@ -522,6 +542,20 @@ class FleetApp(App[list[Outcome]]):
             return
         self.deps.open_url(row.merge_request)
 
+    def action_copy_merge_request(self) -> None:
+        row = self._cursor_row()
+        if row is None or not row.merge_request:
+            self.notify("No merge request for this row", severity="warning")
+            return
+        self._copy(row.merge_request)
+
+    def _copy(self, text: str) -> None:
+        if self.deps.copy is None:
+            self.copy_to_clipboard(text)
+        else:
+            self.deps.copy(text)
+        self.notify(f"Copied: {text}")
+
     def action_copy_rerun(self) -> None:
         row = self._cursor_row()
         rerun = next(
@@ -531,11 +565,7 @@ class FleetApp(App[list[Outcome]]):
         if rerun is None:
             self.notify("No rerun command for this row", severity="warning")
             return
-        if self.deps.copy is None:
-            self.copy_to_clipboard(rerun)
-        else:
-            self.deps.copy(rerun)
-        self.notify(f"Copied: {rerun}")
+        self._copy(rerun)
 
     def action_log(self) -> None:
         pane = self.query_one("#log", RichLog)

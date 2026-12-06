@@ -18,7 +18,7 @@ In GitLab, create a project for the shared configuration, for example `platform/
   (`main`), and a new GitLab project has no branch until its first commit; without one every
   command stops with "the central repository ... has no branch 'main'".
 - Protect `main` and require merge request approval. Developers need the Developer role so
-  they can push proposal branches (`kiro-config/<group>/<project>/<user>-<hash>`); nobody
+  they can push proposal branches (`kiro-config/<group>/<project>/<user>`); nobody
   pushes to `main` directly.
 - Leave it otherwise empty: the first push creates the layout (see
   [Central repository layout](https://github.com/SCGIS-Wales/steersync/blob/main/docs/central-layout.md#central-repository-layout)). If you adopt a repository that

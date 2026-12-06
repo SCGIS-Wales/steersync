@@ -6,6 +6,7 @@ tests do not depend on where the lead registers them.
 """
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -362,6 +363,7 @@ def test_main_command_git_failure(repo: Path, tmp_path: Path) -> None:
     assert "steersync: error:" in result.output
 
 
+@pytest.mark.benchmark
 def test_r13_a_large_tree_is_fast(
     config: Config, repo: Path, env: dict[str, str], central: Callable[..., str]
 ) -> None:
@@ -381,7 +383,8 @@ def test_r13_a_large_tree_is_fast(
     print(f"R13: ci main over a {len(tree)} file tree: {elapsed:.2f}s")
     assert result.summary.exit_code == 0, _gating(result.summary)
     assert len(result.summary.scores) == 504
-    assert elapsed < 60
+    # Windows runners start processes and git several times slower.
+    assert elapsed < (240 if sys.platform == "win32" else 60)
 
 
 # ---------------------------------------------------------------- open-issue
