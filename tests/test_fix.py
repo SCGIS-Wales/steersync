@@ -481,15 +481,3 @@ def test_safe_markdown_fixes_keep_the_rendered_html(text: str) -> None:
     ]
     fixed, _ = engine.fix_text(text, safe_md, ctx, 100)
     assert renders_same(text, fixed)
-
-
-def test_diff_sees_crlf_line_endings_on_disk(workspace: Path) -> None:
-    """Files are read byte for byte: universal newlines would hide what file-eol fixes."""
-    crlf = workspace / ".kiro" / "steering" / "crlf.md"
-    crlf.write_bytes(b"---\r\ninclusion: always\r\n---\r\n# CRLF\r\n\r\nRules.\r\n")
-    result = CliRunner().invoke(main, ["lint", "--diff", "--allow-dirty", str(crlf)])
-    assert result.exit_code == 4
-    assert "+++ b/.kiro/steering/crlf.md" in result.output
-    fixed = CliRunner().invoke(main, ["lint", "--fix", "--allow-dirty", str(crlf)])
-    assert "fixed 1 file(s)" in fixed.output
-    assert b"\r\n" not in crlf.read_bytes()

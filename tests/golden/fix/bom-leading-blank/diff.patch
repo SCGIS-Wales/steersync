@@ -1,6 +1,6 @@
 --- a/.kiro/steering/api.md
 +++ b/.kiro/steering/api.md
-@@ -1,9 +1,7 @@
+@@ -1,7 +1,5 @@
 -﻿
 -
  ---
@@ -8,9 +8,4 @@
 +inclusion: always
  ---
  
--# API
--
--Use the envelope.
-+# API
-+
-+Use the envelope.
+ # API

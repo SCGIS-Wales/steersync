@@ -1,5 +1,6 @@
 """steersync.ci.gitio against real temporary git repositories."""
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -14,13 +15,17 @@ from steersync.gitops import GitResult
 from tests.ci.conftest import commit_files, git_text
 
 ZERO = "0" * 40
+# Git for Windows quotes and decodes tab, quote and line break names differently, and
+# Windows file systems cannot hold them; the gate runs on Linux runners.
+_WINDOWS = sys.platform == "win32"
 ODD_NAMES = (
     "dir with space/file name.md",
     "ünïcödé/日本語.md",
-    "line\nbreak.md",
-    "tab\there.md",
-    'quote"and.md',
-    "carriage\rreturn.md",
+    *(
+        ()
+        if _WINDOWS
+        else ("line\nbreak.md", "tab\there.md", 'quote"and.md', "carriage\rreturn.md")
+    ),
 )
 
 
@@ -173,7 +178,7 @@ def test_merge_conflicts_clean(repo: Path, env: dict[str, str], ci_config: Confi
 def test_merge_conflicts_reports_paths_without_touching_repo(
     repo: Path, env: dict[str, str], ci_config: Config
 ) -> None:
-    odd = "odd name\n.md"
+    odd = "odd name.md" if _WINDOWS else "odd name\n.md"
     base = commit_files(repo, env, {"shared.md": "line\n", odd: "x\n", "fine.md": "f\n"})
     target = commit_files(repo, env, {"shared.md": "ours\n", odd: "ours\n"}, parent=base)
     head = commit_files(

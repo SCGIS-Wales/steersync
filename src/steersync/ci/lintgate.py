@@ -189,6 +189,7 @@ def _lint_scope(
         secret=_has_secret(relint),
         dirty=lambda _path: False,
         allow_dirty=True,
+        keep_line_endings=True,
     )
     by_local = {place.local: place.central for place in places}
     fixes = tuple(replace(fix, path=by_local[fix.path]) for fix in plan.fixes)
