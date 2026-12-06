@@ -17,7 +17,7 @@ import click
 from steersync import gitlab
 from steersync.ci.catalogue import build_catalogue, render_index_json, render_index_markdown
 from steersync.ci.ci_config import CiConfig
-from steersync.ci.cli import (
+from steersync.ci.cli_common import (
     DEFAULT_OUT,
     _fail,
     _load_config,

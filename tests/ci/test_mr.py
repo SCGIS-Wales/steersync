@@ -18,7 +18,7 @@ from click.testing import CliRunner
 from steersync import gitops
 from steersync.ci import gitio, pipeline
 from steersync.ci.ci_config import CiConfig, load_ci_config
-from steersync.ci.cli import REPORT_FILES
+from steersync.ci.cli_common import REPORT_FILES
 from steersync.ci.kiro_limits import kiro_limit_findings
 from steersync.ci.lintgate import lint_changed, local_path
 from steersync.ci.model import EXIT_BEHIND, EXIT_DUPLICATE, EXIT_LINT, EXIT_SCOPE, Summary

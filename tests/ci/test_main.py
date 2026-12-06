@@ -26,7 +26,7 @@ from steersync.ci.catalogue import (
     render_index_markdown,
 )
 from steersync.ci.ci_config import load_ci_config
-from steersync.ci.cli import REPORT_FILES
+from steersync.ci.cli_common import REPORT_FILES
 from steersync.ci.cli_main import (
     catalogue_command,
     issue_body,

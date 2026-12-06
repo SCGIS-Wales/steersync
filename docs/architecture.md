@@ -32,6 +32,7 @@ cli_completion.py    `steersync completion` and the completers for collections a
 support_bundle.py    `steersync doctor --bundle`: the redacted support zip
 ci/                  `steersync ci`: the CI gate for the central repository
   ├── pipeline.py    run_mr and run_main: compose the checks into a Summary and an exit code
+  ├── cli_common.py  helpers the `ci` commands share: configuration, failures, reports
   ├── cli_report.py  `ci report`: the merge request note and labels
   ├── cli_main.py    `ci main`, `ci catalogue` and `ci open-issue`
   ├── overlap.py     other open proposals of the same project that change the same files
