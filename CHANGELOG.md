@@ -5,6 +5,12 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-06
+
+### Changed
+
+- docs: architecture lists every module; configuration lists the less common settings (#62)
+
 ## [0.12.3] - 2026-12-06
 
 ### Changed

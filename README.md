@@ -189,7 +189,7 @@ a `SHA256SUMS` file and signed build provenance. Each release page lists its ins
 To install a release from GitHub, for example on a machine that cannot reach PyPI:
 
 ```bash
-VERSION=0.12.3
+VERSION=0.12.4
 BASE="https://github.com/SCGIS-Wales/steersync/releases/download/v${VERSION}"
 curl -LO "${BASE}/steersync-${VERSION}-py3-none-any.whl" -LO "${BASE}/SHA256SUMS"
 # or: wget "${BASE}/steersync-${VERSION}-py3-none-any.whl" "${BASE}/SHA256SUMS"
