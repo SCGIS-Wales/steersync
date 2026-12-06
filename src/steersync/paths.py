@@ -92,6 +92,11 @@ def registry_path(env: Mapping[str, str]) -> Path:
     return state_root(env) / "workspaces.json"
 
 
+def timings_path(env: Mapping[str, str]) -> Path:
+    """How long each progress phase took per remote host (``ui.progress.learn``)."""
+    return state_root(env) / "timings.json"
+
+
 def backup_root(env: Mapping[str, str]) -> Path:
     """Copies of local files taken before a forced pull overwrites them."""
     return state_root(env) / "backups"

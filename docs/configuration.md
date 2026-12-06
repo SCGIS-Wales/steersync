@@ -21,7 +21,7 @@ for the packaged defaults.
 | `STEERSYNC_GITLAB_API_URL`, `STEERSYNC_GITLAB_PROJECT` | `gitlab.api_url`, `gitlab.project` |
 | `GITLAB_TOKEN` (name set by `gitlab.token_env`) | Token with the `api` scope for merge requests, and for git over HTTPS with `git.https_token_auth: true` |
 | `KIRO_HOME` | Location of `~/.kiro`, as honoured by kiro-cli |
-| `XDG_STATE_HOME` | Where the fleet registry and backups live (`$XDG_STATE_HOME/steersync`, default `~/.local/state/steersync`) |
+| `XDG_STATE_HOME` | Where the fleet registry, backups and learned progress timings live (`$XDG_STATE_HOME/steersync`, default `~/.local/state/steersync`) |
 
 Unknown keys, invalid patterns, unsafe paths and malformed push options are rejected at load
 time with a precise message. The pre 0.2 keys `paths.workspace_steering` and
@@ -109,6 +109,33 @@ git config --global http.sslCAInfo /etc/ssl/certs/corp-example-ca.pem
 # The GitLab API (merge requests): the same file for Python.
 export SSL_CERT_FILE=/etc/ssl/certs/corp-example-ca.pem
 ```
+
+## Progress
+
+`push` and `pull` show a progress bar on a terminal. `--quiet`, `--json` and output that is
+not a terminal turn it off. The MCP server sends the same percentages as progress
+notifications.
+
+A run is a fixed sequence of phases. A push lints, refreshes the central repository,
+commits, transfers and confirms the merge request. A pull refreshes and applies. Each phase
+has a weight. The refresh and the transfer report the real percentage that git prints. A
+phase that git does not measure moves by time against its expected duration, up to 90
+percent of the phase, then waits for the phase to end. The bar never goes backwards and
+reaches 100 percent only when the run ends.
+
+```yaml
+ui:
+  progress:
+    learn: true       # learn phase durations per remote host
+    weights:
+      push: {lint: 5, refresh: 15, commit: 5, transfer: 55, merge-request: 20}
+      pull: {refresh: 60, apply: 40}
+    expected_seconds: {lint: 1, refresh: 3, commit: 1, transfer: 5, merge-request: 2, apply: 1}
+```
+
+With `learn: true` each finished phase updates a moving average for the central host in
+`$XDG_STATE_HOME/steersync/timings.json`, and that average replaces `expected_seconds` for
+the host. Weights and expected durations must be positive.
 
 ## Reliability
 

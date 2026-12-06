@@ -12,6 +12,7 @@ from steersync.config import (
     validate_remote_url,
 )
 from steersync.errors import ConfigError
+from steersync.paths import timings_path
 
 
 def test_defaults_load_without_file(env: dict[str, str]) -> None:
@@ -275,3 +276,46 @@ def test_paths_are_relative_under_posix_and_windows_rules(env: dict[str, str], v
     with pytest.raises(ValidationError):
         RemoteConfig(global_dir=value)
     assert CollectionConfig(workspace_path=".kiro/steering").workspace_path == ".kiro/steering"
+
+
+def test_ui_progress_defaults(env: dict[str, str]) -> None:
+    progress = load_config(env=env).ui.progress
+    assert progress.learn is True
+    assert list(progress.weights.push) == ["lint", "refresh", "commit", "transfer", "merge-request"]
+    assert progress.weights.pull == {"refresh": 60, "apply": 40}
+    assert progress.expected_seconds["transfer"] == 5
+    assert load_config(env=env).ui.mode == "auto"
+
+
+def test_ui_progress_weights_keep_phase_order(env: dict[str, str], tmp_path: Path) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(
+        "ui:\n  progress:\n    weights:\n      pull: {apply: 10, refresh: 90}\n", encoding="utf-8"
+    )
+    weights = load_config(env=env, explicit=path).ui.progress.weights
+    assert list(weights.pull.items()) == [("refresh", 90), ("apply", 10)]
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("ui:\n  progress:\n    weights:\n      push: {lint: 0}\n", "greater than 0"),
+        ("ui:\n  progress:\n    weights:\n      pull: {lint: 5}\n", "no phase lint"),
+        ("ui:\n  progress:\n    weights:\n      push: {apply: 5}\n", "no phase apply"),
+        ("ui:\n  progress:\n    expected_seconds: {apply: -1}\n", "greater than 0"),
+        ("ui:\n  progress:\n    expected_seconds: {upload: 1}\n", "upload"),
+        ("ui:\n  mode: fancy\n", "mode"),
+    ],
+)
+def test_invalid_ui_progress_is_rejected(
+    env: dict[str, str], tmp_path: Path, text: str, match: str
+) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=match):
+        load_config(env=env, explicit=path)
+
+
+def test_timings_live_in_the_state_directory(tmp_path: Path) -> None:
+    env = {"XDG_STATE_HOME": str(tmp_path)}
+    assert timings_path(env) == tmp_path / "steersync" / "timings.json"
