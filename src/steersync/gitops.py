@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, Any, NamedTuple, cast
+from typing import IO, Any, NamedTuple, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
 
 from steersync.config import Config, GitLabConfig, validate_remote_url
@@ -33,6 +33,9 @@ from steersync.progress import parse_git_progress
 from steersync.retry import RetryEvent, RetryPolicy, backoff_delay
 
 log = logging.getLogger(__name__)
+# Module level (not PEP 695) so code scanning reads carrying_stop correctly.
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 ZERO_OID_RE = re.compile(r"^0{40}(0{24})?$")
 _UNSAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
@@ -145,7 +148,7 @@ def stoppable(stop: threading.Event) -> Generator[None]:
         _STOP.reset(token)
 
 
-def carrying_stop[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+def carrying_stop(func: Callable[_P, _R]) -> Callable[_P, _R]:  # noqa: UP047
     """``func`` bound to the caller's stoppable call, for a thread pool to run.
 
     A pool thread does not inherit the caller's context, so without this the git it starts
@@ -153,7 +156,7 @@ def carrying_stop[**P, R](func: Callable[P, R]) -> Callable[P, R]:
     """
     stop = _STOP.get()
 
-    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+    def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         if stop is None:
             return func(*args, **kwargs)
         with stoppable(stop):

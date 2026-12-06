@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
 import yaml
@@ -745,7 +745,7 @@ class McpConfig(_Strict):
     warm_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
 
     @model_validator(mode="after")
-    def _budget_below_request_timeout(self) -> McpConfig:
+    def _budget_below_request_timeout(self) -> Self:
         if (self.tool_budget_seconds + MCP_GRACE_SECONDS) * 1000 > self.request_timeout_ms:
             msg = (
                 f"mcp.tool_budget_seconds ({self.tool_budget_seconds}) plus "

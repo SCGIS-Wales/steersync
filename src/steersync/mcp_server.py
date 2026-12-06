@@ -222,11 +222,15 @@ async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
     """
     budget = _budget_seconds()
     stop = threading.Event()
+    # Empty when the budget ran out: move_on_after swallows its own cancellation.
+    finished: list[T] = []
     try:
         with anyio.move_on_after(budget + MCP_GRACE_SECONDS):
             try:
-                return await anyio.to_thread.run_sync(
-                    functools.partial(_guarded, work, stop, lock_key), abandon_on_cancel=True
+                finished.append(
+                    await anyio.to_thread.run_sync(
+                        functools.partial(_guarded, work, stop, lock_key), abandon_on_cancel=True
+                    )
                 )
             except anyio.get_cancelled_exc_class():
                 gitops.terminate_running(stop)
@@ -236,6 +240,8 @@ async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
     except Exception as exc:
         log.exception("unexpected failure in a tool call")
         raise ToolError(f"unexpected {type(exc).__name__}: {exc}") from exc
+    if finished:
+        return finished[0]
     raise ToolError(
         f"steersync did not finish within {budget:.0f} s; "
         "run diff_kiro_config to see what was applied"
