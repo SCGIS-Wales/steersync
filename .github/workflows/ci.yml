@@ -2,6 +2,9 @@ name: CI
 
 # CI on every push and pull request, and releases on main.
 #
+# Every pull request merged to main is released: the version bump comes from its
+# release:* label or title prefix (scripts/prepare_release.py), and the GitHub release
+# gets install commands and the wheel, sdist and SHA256SUMS (scripts/release_notes.py).
 # Releases are driven by the package version in src/steersync/__init__.py:
 # merging a version bump to main, running this workflow manually on main, or
 # pushing a matching vX.Y.Z tag releases that version when no GitHub release
@@ -25,8 +28,11 @@ on:
 permissions:
   contents: read
 
+# Pull requests cancel their older runs. Every push to main gets its own group, so a
+# merge is never cancelled or dropped from the queue by the next one: each merged pull
+# request is released, and prepare retries its commit when another release lands first.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -278,6 +284,8 @@ jobs:
           # protected against the GitHub Actions bot; otherwise the job token works.
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
           persist-credentials: true
+          # Full history: release commits on main mark versions already taken.
+          fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -314,8 +322,14 @@ jobs:
             emit "${version}" false false "${GITHUB_SHA}"
             exit 0
           fi
-          released() { gh release view "v$1" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; }
-          if ! released "${version}"; then
+          git fetch --quiet origin main
+          # A version counts as taken once it has a GitHub release or a release commit
+          # on main, so a release still being published is never published twice.
+          taken() {
+            gh release view "v$1" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+              || git log origin/main --format=%s | grep -qxF "Release $1"
+          }
+          if ! taken "${version}"; then
             # The version in the file is new: a manual bump, or a retry of a release
             # whose later steps failed. Release it as it is.
             if ! grep -q "^## \[${version}\]" CHANGELOG.md; then
@@ -340,38 +354,47 @@ jobs:
           title="$(printf '%s' "${pulls}" | jq -r '.title // ""')"
           number="$(printf '%s' "${pulls}" | jq -r '.number // ""')"
           labels="$(printf '%s' "${pulls}" | jq -r '[.labels[]?.name] | join(",")')"
-          if [ -z "${title}" ]; then
-            title="$(git log -1 --format=%s "${GITHUB_SHA}")"
-          fi
-          echo "merged: #${number:-?} ${title} [${labels}]"
-          uv run --no-sync --python "${PYTHON_VERSION}" python scripts/prepare_release.py decide \
-            --labels "${labels}" --title "${title}" | tee decision.txt
-          bump="$(sed -n 's/^bump=//p' decision.txt)"
-          next="$(sed -n 's/^version=//p' decision.txt)"
-          if [ "${bump}" = "skip" ]; then
-            echo "::notice::no release for this merge ($(sed -n 's/^reason=//p' decision.txt))"
+          if [ -z "${number}" ]; then
+            echo "::notice::no merged pull request for ${GITHUB_SHA}; only pull request merges release"
             emit "${version}" false true "${GITHUB_SHA}"
             exit 0
           fi
-          note="${title}"
-          if [ -n "${number}" ]; then
-            note="${title} (#${number})"
-          fi
-          uv run --no-sync --python "${PYTHON_VERSION}" python scripts/prepare_release.py apply \
-            --version "${next}" --fallback-note "${note}" \
-            --replace "README.md::VERSION=${version}::VERSION=${next}" \
-            --replace "docs/pushing.md::rev: v${version}::rev: v${next}" \
-            --replace "src/steersync/hooks.py::\"v${version}\"::\"v${next}\""
+          echo "merged: #${number} ${title} [${labels}]"
+          note="${title} (#${number})"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/steersync/__init__.py CHANGELOG.md README.md docs/pushing.md src/steersync/hooks.py
-          git commit --quiet -m "Release ${next}" \
-            -m "Bump ${version} to ${next} (${bump}) after ${note}. Automated by the CI workflow."
-          if ! git push origin HEAD:main; then
-            echo "::error::could not push the release commit to main. If main is protected, add a RELEASE_TOKEN secret with permission to bypass the protection."
-            exit 1
-          fi
-          emit "${next}" true false "$(git rev-parse HEAD)"
+          # Bump from the newest main, not from this push: another merge may have been
+          # released meanwhile. If main moves before the push, start again from it.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            git checkout --quiet -B main origin/main
+            current="$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' src/steersync/__init__.py)"
+            uv run --no-sync --python "${PYTHON_VERSION}" python scripts/prepare_release.py decide \
+              --labels "${labels}" --title "${title}" | tee decision.txt
+            bump="$(sed -n 's/^bump=//p' decision.txt)"
+            next="$(sed -n 's/^version=//p' decision.txt)"
+            if [ "${bump}" = "skip" ]; then
+              echo "::notice::no release for this merge ($(sed -n 's/^reason=//p' decision.txt))"
+              emit "${current}" false true "${GITHUB_SHA}"
+              exit 0
+            fi
+            uv run --no-sync --python "${PYTHON_VERSION}" python scripts/prepare_release.py apply \
+              --version "${next}" --fallback-note "${note}" \
+              --replace "README.md::VERSION=${current}::VERSION=${next}" \
+              --replace "docs/pushing.md::rev: v${current}::rev: v${next}" \
+              --replace "src/steersync/hooks.py::\"v${current}\"::\"v${next}\""
+            git add src/steersync/__init__.py CHANGELOG.md README.md docs/pushing.md src/steersync/hooks.py
+            git commit --quiet -m "Release ${next}" \
+              -m "Bump ${current} to ${next} (${bump}) after ${note}. Automated by the CI workflow."
+            if git push origin HEAD:main; then
+              emit "${next}" true false "$(git rev-parse HEAD)"
+              exit 0
+            fi
+            echo "::warning::main moved during release (attempt ${attempt}); retrying from the new main"
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push the release commit to main. If main is protected, add a RELEASE_TOKEN secret with permission to bypass the protection."
+          exit 1
 
   publish-pypi:
     name: Publish to PyPI (trusted publishing)
@@ -501,21 +524,8 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          awk -v ver="$VERSION" '
-            index($0, "## [" ver "]") == 1 {flag=1; next}
-            /^## \[/ && flag {exit}
-            flag {print}
-          ' CHANGELOG.md > release-notes.md
-          {
-            echo
-            echo "### Install"
-            echo
-            echo '```bash'
-            echo "uv tool install https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/steersync-${VERSION}-py3-none-any.whl"
-            echo '```'
-            echo
-            echo "Verify provenance with \`gh attestation verify steersync-${VERSION}-py3-none-any.whl --repo ${GITHUB_REPOSITORY}\`."
-          } >> release-notes.md
+          python3 scripts/release_notes.py --version "${VERSION}" --repo "${GITHUB_REPOSITORY}" \
+            > release-notes.md
           if gh release view "${TAG}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "${TAG}" --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"

@@ -42,24 +42,27 @@ uv run bandit -c pyproject.toml -r src -ll
 
 ## Releasing
 
-Releases happen automatically when a pull request merges to `main`; nobody bumps versions
-or pushes tags by hand.
+Every pull request merged to `main` is released automatically; nobody bumps versions or
+pushes tags by hand. Only the `release:skip` label holds a merge back.
 
 1. Write your notes under `## [Unreleased]` in `CHANGELOG.md` as part of the pull request.
 2. Say how big the change is, first match wins:
    - a label `release:major`, `release:minor`, `release:patch` or `release:skip`;
    - a Conventional Commits prefix in the pull request title: `feat!:` or `BREAKING CHANGE`
-     is major, `feat:` minor, `fix:`, `perf:`, `refactor:`, `deps:`, `revert:` patch,
-     `docs:`, `chore:`, `ci:`, `test:`, `style:`, `build:` no release;
+     is major, `feat:` minor, every other type (`fix:`, `docs:`, `ci:`, `build(deps):` and
+     so on) patch;
    - otherwise the Unreleased section decides: `### Added` or `### Removed` present is minor,
-     any other content patch, an empty section no release.
+     anything else patch.
 3. Merge. The `CI` workflow on `main` finds the merged pull request, computes the version
    (`scripts/prepare_release.py`), moves the Unreleased notes under `## [X.Y.Z] - date`
    (using the pull request title as the note when the section was empty), bumps
    `__version__`, the README install snippet and the pre-commit example in
    `docs/pushing.md`, and commits that to `main` as `github-actions[bot]`. The same run then builds from that commit, publishes
    to PyPI, writes `SHA256SUMS`, attests provenance, creates the annotated tag and the
-   GitHub release with the changelog section as notes.
+   GitHub release with the wheel, sdist and `SHA256SUMS` attached. Its notes are the
+   changelog section, the release URL and install commands for uv, pip, wget and curl
+   (`scripts/release_notes.py`). The run bumps from the newest `main`, so merges that land
+   close together each get their own release.
 4. A version bumped by hand in the pull request is released as it is, with its changelog
    section. To retry a release whose later steps failed, run the `CI` workflow manually on
    `main`: an unreleased version in the file is released, files already on PyPI are skipped.
