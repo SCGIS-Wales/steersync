@@ -195,7 +195,7 @@ an SBOM (CycloneDX), a `SHA256SUMS` file and signed build provenance. Each relea
 To install a release from GitHub, for example on a machine that cannot reach PyPI:
 
 ```bash
-VERSION=0.15.0
+VERSION=0.16.0
 BASE="https://github.com/SCGIS-Wales/steersync/releases/download/v${VERSION}"
 curl -LO "${BASE}/steersync-${VERSION}-py3-none-any.whl" -LO "${BASE}/SHA256SUMS"
 # or: wget "${BASE}/steersync-${VERSION}-py3-none-any.whl" "${BASE}/SHA256SUMS"

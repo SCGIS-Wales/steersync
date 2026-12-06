@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-06
+
 ### Added
 
 - CI gate phase 2 (docs/plans/kiro-ci-gate-build.md, tasks 9 and 10): `steersync ci report` keeps one summary note per merge request up to date and sets pass, fail and overlap labels; `ci mr` warns when another open proposal for the same project changes the same files; `steersync ci main` gates the whole default branch after a merge; `steersync ci catalogue` publishes `INDEX.json`, `INDEX.md` and `scores.json`; `steersync ci open-issue` opens one issue when the default branch fails. `CI_JOB_TOKEN` is sent as `JOB-TOKEN`.
