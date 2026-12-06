@@ -48,6 +48,8 @@ def test_notes_carry_url_commands_platforms_and_assets() -> None:
     assert f"curl -LO {base}/steersync-1.2.0-py3-none-any.whl" in notes
     assert f"[`steersync-1.2.0.tar.gz`]({base}/steersync-1.2.0.tar.gz)" in notes
     assert f"[`SHA256SUMS`]({base}/SHA256SUMS)" in notes
+    assert f"[`steersync-1.2.0.cdx.json`]({base}/steersync-1.2.0.cdx.json)" in notes
+    assert "CONTRIBUTING.md#yanking-a-release" in notes
     assert "macOS Apple Silicon" in notes
     assert "macOS Intel" in notes
     assert "gh attestation verify steersync-1.2.0-py3-none-any.whl --repo acme/steersync" in notes

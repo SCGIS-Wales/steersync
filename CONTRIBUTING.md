@@ -62,8 +62,9 @@ pushes tags by hand. Only the `release:skip` label holds a merge back.
    (using the pull request title as the note when the section was empty), bumps
    `__version__`, the README install snippet and the pre-commit example in
    `docs/pushing.md`, and commits that to `main` as `github-actions[bot]`. The same run then builds from that commit, publishes
-   to PyPI, writes `SHA256SUMS`, attests provenance, creates the annotated tag and the
-   GitHub release with the wheel, sdist and `SHA256SUMS` attached. Its notes are the
+   to PyPI, adds the SBOM (`steersync-X.Y.Z.cdx.json`, CycloneDX 1.5 from `uv.lock`), writes
+   `SHA256SUMS`, attests provenance of the wheel, sdist and SBOM, creates the annotated tag
+   and the GitHub release with all four attached. Its notes are the
    changelog section, the release URL and install commands for uv, pip, wget and curl
    (`scripts/release_notes.py`). The run bumps from the newest `main`, so merges that land
    close together each get their own release.
@@ -82,6 +83,34 @@ pushes tags by hand. Only the `release:skip` label holds a merge back.
    verifies the PEP 740 attestation against the workflow that owns the run, so publishing
    from a reusable workflow called by another file is rejected. If the publisher is ever
    re-registered under another file name, move the release jobs there.
+
+### Before a release reaches PyPI
+
+Every release is built once and checked before anything is uploaded: the full test matrix
+(Linux, macOS, Windows, Python 3.14 and 3.15, the lowest dependency versions), `twine check`,
+and the built wheel installed in a clean environment on Linux, Apple Silicon and Intel macOS
+and Windows,
+where it runs `--version`, `config default`, `lint docs/examples`, `doctor --kiro` and the
+`steersync-mcp` entry point. A failure stops the run before the upload. PyPI files are
+immutable, so a release is never replaced, only followed.
+
+### Yanking a release
+
+Yank a release when installing it can lose or corrupt Kiro files, leak a secret, break
+`pull` or `push` for most users, or when its wheel is broken. Do not yank for a bug with a
+workaround; release a fix instead.
+
+1. Merge the fix first, so a good newer release exists before the bad one disappears from
+   resolution.
+2. On PyPI, *Manage project* → the release → *Options* → *Yank*, with a reason that names the
+   fixed version (for example "lost local edits on pull; use 0.13.2"). pip and uv then skip
+   it unless it is pinned exactly.
+3. Edit the GitHub release: add "**Yanked:** reason, use X.Y.Z" at the top of the notes and
+   untick *Set as the latest release* if it is still marked latest. Keep the assets so
+   pinned installs and attestations still verify.
+4. Add a line under the fixed version in `CHANGELOG.md`: "X.Y.Z was yanked: reason".
+
+Never delete a release or its tag: the attestations and checksums refer to them.
 
 ## Dependency review
 

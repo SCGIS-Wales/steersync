@@ -38,6 +38,7 @@ def install_section(version: str, repo: str) -> str:
     base = f"https://github.com/{repo}/releases/download/{tag}"
     wheel = f"steersync-{version}-py3-none-any.whl"
     sdist = f"steersync-{version}.tar.gz"
+    sbom = f"steersync-{version}.cdx.json"
     return f"""## Install
 
 Release page: {page}
@@ -87,10 +88,15 @@ One wheel, `py3-none-any`, for every platform with Python 3.14 or later:
 | --- | --- |
 | [`{wheel}`]({base}/{wheel}) | The wheel |
 | [`{sdist}`]({base}/{sdist}) | The source distribution |
-| [`SHA256SUMS`]({base}/SHA256SUMS) | SHA-256 checksums of both |
+| [`{sbom}`]({base}/{sbom}) | Software bill of materials (CycloneDX 1.5) \
+of the locked runtime dependencies, with the `mcp` extra |
+| [`SHA256SUMS`]({base}/SHA256SUMS) | SHA-256 checksums of all three |
 
 Verify the build provenance with
-`gh attestation verify {wheel} --repo {repo}`.
+`gh attestation verify {wheel} --repo {repo}` (the SBOM is attested the same way).
+
+A release with a serious defect is yanked on PyPI and marked in its notes; see
+[Yanking a release](https://github.com/{repo}/blob/main/CONTRIBUTING.md#yanking-a-release).
 """
 
 

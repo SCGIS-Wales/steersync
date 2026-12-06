@@ -1,0 +1,338 @@
+{
+  "apply_fixes": {
+    "title": "Apply lint fixes",
+    "annotations": {
+      "title": "Apply lint fixes",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "arguments": [
+      "confirm",
+      "plan_id",
+      "unsafe_rule_ids"
+    ],
+    "required": [
+      "plan_id"
+    ],
+    "output": [
+      "applied",
+      "backup_id",
+      "errors",
+      "plan_id",
+      "undo",
+      "warnings"
+    ]
+  },
+  "apply_plan": {
+    "title": "Apply plan",
+    "annotations": {
+      "title": "Apply plan",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "confirm",
+      "plan_id",
+      "step_ids"
+    ],
+    "required": [
+      "plan_id"
+    ],
+    "output": [
+      "applied",
+      "backup_id",
+      "plan_id",
+      "results",
+      "undo"
+    ]
+  },
+  "diff_kiro_config": {
+    "title": "Compare Kiro configuration",
+    "annotations": {
+      "title": "Compare Kiro configuration",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "collections",
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "global",
+      "project",
+      "proposals",
+      "remote_commit",
+      "workspace"
+    ]
+  },
+  "doctor_kiro_config": {
+    "title": "Check steersync setup",
+    "annotations": {
+      "title": "Check steersync setup",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "config",
+      "directories",
+      "git",
+      "gitlab_token",
+      "installed",
+      "kiro",
+      "origin",
+      "pin_problem",
+      "pins",
+      "project",
+      "remote",
+      "transport",
+      "workspace"
+    ]
+  },
+  "fleet_status": {
+    "title": "Fleet status",
+    "annotations": {
+      "title": "Fleet status",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "refresh"
+    ],
+    "required": [],
+    "output": [
+      "remotes",
+      "repositories"
+    ]
+  },
+  "kiro_check": {
+    "title": "Kiro check",
+    "annotations": {
+      "title": "Kiro check",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "arguments": [
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "cli_path",
+      "cli_version",
+      "engine",
+      "engine_source",
+      "legacy_agents",
+      "message",
+      "min_cli_version",
+      "min_ide_version",
+      "newer_than_verified",
+      "problems",
+      "supported",
+      "verified_cli_version",
+      "workflows_enabled"
+    ]
+  },
+  "list_kiro_collections": {
+    "title": "List synced collections",
+    "annotations": {
+      "title": "List synced collections",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "arguments": [
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "collections",
+      "workspace"
+    ]
+  },
+  "plan_fleet": {
+    "title": "Plan fleet push or pull",
+    "annotations": {
+      "title": "Plan fleet push or pull",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "action",
+      "repos",
+      "states"
+    ],
+    "required": [
+      "action"
+    ],
+    "output": [
+      "command",
+      "notes",
+      "nothing_to_do",
+      "plan_id",
+      "steps"
+    ]
+  },
+  "plan_setup": {
+    "title": "Plan setup",
+    "annotations": {
+      "title": "Plan setup",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "command",
+      "notes",
+      "nothing_to_do",
+      "plan_id",
+      "steps"
+    ]
+  },
+  "propose_fixes": {
+    "title": "Propose lint fixes",
+    "annotations": {
+      "title": "Propose lint fixes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "arguments": [
+      "cwd",
+      "include_unsafe",
+      "paths",
+      "select"
+    ],
+    "required": [],
+    "output": [
+      "failed",
+      "fixes",
+      "offers",
+      "plan_id",
+      "skipped"
+    ]
+  },
+  "pull_kiro_config": {
+    "title": "Pull Kiro configuration",
+    "annotations": {
+      "title": "Pull Kiro configuration",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "collections",
+      "confirm",
+      "cwd",
+      "dry_run",
+      "force"
+    ],
+    "required": [],
+    "output": [
+      "commit",
+      "dry_run",
+      "offline",
+      "scopes"
+    ]
+  },
+  "push_kiro_config": {
+    "title": "Propose Kiro configuration",
+    "annotations": {
+      "title": "Propose Kiro configuration",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "collections",
+      "cwd",
+      "dry_run",
+      "message"
+    ],
+    "required": [],
+    "output": [
+      "branch",
+      "collections",
+      "commit",
+      "existing_branches",
+      "merge_request",
+      "merge_request_note",
+      "message",
+      "plan",
+      "project",
+      "status"
+    ]
+  },
+  "raise_merge_request": {
+    "title": "Raise merge request",
+    "annotations": {
+      "title": "Raise merge request",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "arguments": [
+      "branch",
+      "collections",
+      "cwd",
+      "title"
+    ],
+    "required": [],
+    "output": [
+      "branch",
+      "created",
+      "others",
+      "project",
+      "url"
+    ]
+  },
+  "validate_kiro_config": {
+    "title": "Validate Kiro configuration",
+    "annotations": {
+      "title": "Validate Kiro configuration",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "arguments": [
+      "collections",
+      "cwd"
+    ],
+    "required": [],
+    "output": [
+      "checked",
+      "errors",
+      "findings",
+      "ok",
+      "warnings"
+    ]
+  }
+}
