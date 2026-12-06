@@ -157,6 +157,20 @@ def test_pull_push_status_round_trip(
     assert runner.invoke(main, ["--quiet", "pull", "--dry-run"]).exit_code == 0
 
 
+def test_other_proposals_are_one_line(runner: CliRunner, in_project: Path) -> None:
+    steering = in_project / ".kiro" / "steering"
+    steering.mkdir(parents=True, exist_ok=True)
+    for n in range(3):  # three pushes with different content leave two earlier proposals
+        (steering / "note.md").write_text(f"# Note\n\nEdit {n}.\n", encoding="utf-8")
+        result = runner.invoke(main, ["push"])
+        assert result.exit_code == 0, result.output
+    lines = [line for line in result.stderr.splitlines() if "proposal" in line]
+    assert len(lines) == 1
+    assert lines[0].startswith("note: 2 other open proposals for ")
+    assert lines[0].endswith("(steersync status -v lists them)")
+    assert "kiro-config/" not in result.stderr
+
+
 def test_pull_conflict_message(
     runner: CliRunner, in_project: Path, central: Path, central_commit: CentralCommit
 ) -> None:

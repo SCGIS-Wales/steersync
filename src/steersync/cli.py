@@ -302,15 +302,14 @@ def push(
 
 
 def _echo_existing(branches: tuple[str, ...], project: str | None) -> None:
+    """Say in one line how many other proposals are open; the names are in ``status -v``."""
     if not branches:
         return
+    noun = "proposal" if len(branches) == 1 else "proposals"
     click.echo(
-        f"warning: {len(branches)} other proposal branch(es) for {project} not merged yet; "
-        "review or merge them before adding more:",
+        f"note: {len(branches)} other open {noun} for {project} (steersync status -v lists them)",
         err=True,
     )
-    for name in branches:
-        click.echo(f"  {name}", err=True)
 
 
 def _agent_dirs(config: Config, root: Path | None) -> list[Path]:

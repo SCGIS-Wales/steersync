@@ -858,7 +858,7 @@ def _other_proposals(
         return ()
     others = tuple(name for name in found if name != branch)
     if others:
-        log.warning(
+        log.debug(
             "%d other proposal branch(es) for %s not merged yet: %s",
             len(others),
             project,

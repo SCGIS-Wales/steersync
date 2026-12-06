@@ -46,9 +46,10 @@ covers every synced file, so two people proposing identical content share one br
 second identical push is reported as `already-proposed`. The template is configurable; it
 must keep `{project}` and `{hash}`.
 
-Before pushing, steersync lists the other proposal branches of the same project still on
-the remote and warns about them, so unmerged work is reviewed before more is added
-(`branch.warn_existing`). `steersync status` prints the same list.
+After pushing, steersync counts the other proposal branches of the same project still on
+the remote and says so in one line, so unmerged work is reviewed before more is added
+(`branch.warn_existing`). `steersync status` shows the count and `steersync status -v` lists
+the branch names.
 
 Every proposal is one commit whose message is a short Markdown summary, and GitLab shows
 it as the merge request description:
