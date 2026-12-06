@@ -14,10 +14,12 @@ configuration only.
 ```text
 cli.py          click commands; maps results and errors to output and exit codes
 cli_common.py   helpers shared by the command modules (workspace root, output, failures)
-cli_fleet.py    `steersync fleet` group: registry commands, status, doctor
-cli_fleet_actions.py  fleet push, pull, restore and the interactive overview
+cli_fleet.py    `steersync fleet` group: the application or the table, registry, status, doctor
+cli_fleet_actions.py  fleet push, pull and restore on the command line (one plan, one approval)
 fleet.py        three way classification, fleet collection, per repository push and pull
-fleet_ui.py     rich table and questionary prompts (the only module importing them; lazy)
+fleet_view.py   the fleet application's view model: pure functions from a report to cells
+fleet_app.py    the full screen fleet application (the only Textual module; lazy, no logic)
+fleet_ui.py     the plain fleet table (rich; lazy), built from the fleet_view cells
 fleet_doctor.py registry, work tree, sync record, cache clone, lock and backup checks
 registry.py     the remembered repositories ($XDG_STATE_HOME/steersync/workspaces.json)
 discovery.py    finding repositories set up for steersync below a folder
@@ -133,8 +135,16 @@ which records an `Outcome` for each and stops cleanly on Ctrl-C. A forced pull c
 `apply_plan`; any failure raises `BackupError` and nothing is written.
 
 The registry is updated atomically under an exclusive lock; a damaged file is set aside and
-rebuilt from the next commands that run. `fleet_ui` is imported only by fleet commands, so
-rich and questionary never slow down `pull` or the hooks.
+rebuilt from the next commands that run. `fleet_ui` and `fleet_app` are imported only by
+fleet commands, so rich and Textual never slow down `pull` or the hooks.
+
+Bare `steersync fleet` opens `fleet_app.FleetApp` when `fleet_view.ui_mode` says the terminal
+can take it. The application keeps one `fleet_view.View` and draws every widget from it;
+the Textual classes hold no decisions. Collecting and each batch run in thread workers that
+hand results to the event loop without blocking. Progress ticks update a `progress.Meter`
+per row and a timer reads them, so phases git does not measure still move. Each row runs
+inside `gitops.stoppable` with the batch's stop event, so Ctrl C or `q` ends only the git
+of that batch with `gitops.terminate_running`.
 
 ## Exit codes
 

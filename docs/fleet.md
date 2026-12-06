@@ -4,6 +4,8 @@
 shows which have Kiro changes that are not pushed and which are behind the central
 repository, and pushes or pulls a chosen set.
 
+![The steersync fleet application: a table of repositories with their state, a detail pane, a progress line and the key bar](images/fleet.svg)
+
 ## Working across many repositories
 
 `steersync fleet` answers "which of my repositories have Kiro changes that are not pushed,
@@ -24,14 +26,14 @@ checkout with `core.autocrlf`) count as equal.
 
 | State | Meaning | What to do |
 |---|---|---|
-| `diverged` | A file changed both locally and centrally since the last sync. | `fleet pull` keeps your edit; compare, then push yours or overwrite with the central copy. |
-| `local-ahead` | You have changes the central repository does not. | `fleet push`. |
-| `central-ahead` | The central repository has merged changes you do not have. | `fleet pull`. |
-| `proposed` | Your changes are already on a proposal branch or merge request. | Get it reviewed and merged. |
-| `in-sync` | Nothing differs. | Nothing. |
-| `unconfigured` | steersync cannot work out the project, for example no `origin` remote. | `steersync doctor` in that repository. |
-| `missing` | The folder is gone or is no longer a git work tree. | `fleet prune`. |
-| `error` | Comparing this repository failed; the note says why. | Fix it; every other repository is still shown. |
+| `⇅ diverged` | A file changed both locally and centrally since the last sync. | `fleet pull` keeps your edit; compare, then push yours or overwrite with the central copy. |
+| `↑ local-ahead` | You have changes the central repository does not. | `fleet push`. |
+| `↓ central-ahead` | The central repository has merged changes you do not have. | `fleet pull`. |
+| `◆ proposed` | Your changes are already on a proposal branch or merge request. | Get it reviewed and merged. |
+| `✓ in-sync` | Nothing differs. | Nothing. |
+| `? unconfigured` | steersync cannot work out the project, for example no `origin` remote. | `steersync doctor` in that repository. |
+| `∅ missing` | The folder is gone or is no longer a git work tree. | `fleet prune`. |
+| `✗ error` | Comparing this repository failed; the line under the table says why. | Fix it; every other repository is still shown. |
 
 The `~/.kiro` row (`g`, your global configuration) is left out by default: add `--global`
 to `fleet`, `fleet status`, `push` or `pull` for one run, set `fleet.include_global: true`
@@ -41,9 +43,53 @@ a copy younger than `fleet.refresh_max_age_seconds` (300) is reused. When the ce
 repository cannot be reached the table says `offline` and shows the cached copy; pushes and
 pulls for those rows are refused until it answers again.
 
-**Pushing and pulling.** On a terminal, bare `steersync fleet` shows the table and asks what
-to do: details of one repository, push, pull, refresh or quit. Without a terminal it prints
-the table. The same actions take flags for scripts:
+**Pushing and pulling.** On a terminal, bare `steersync fleet` opens one full screen
+application: the table, a detail pane that follows the cursor, a progress line and the key
+bar. Nothing scrolls away while it runs. Select rows and press a key; that is the approval.
+
+| Key | Does |
+|---|---|
+| `space` | Selects or clears the row under the cursor. |
+| `a` | Selects every row in state `local-ahead`, `central-ahead` or `diverged`. Pressed again, it clears the selection. It never selects `~/.kiro`. |
+| `p` | Pushes the selected rows, or the cursor row when nothing is selected. It starts at once. |
+| `l` | Pulls the selected rows, or the cursor row. Local edits are kept. |
+| `o` | Overwrites local edits with the central versions, after a backup. This is the only question. |
+| `enter`, `d` | Shows or hides the detail pane. On a terminal under 80 columns it opens full screen. |
+| `/` | Filters by path or project. `enter` keeps the filter; `escape` clears it. |
+| `g` | Shows or hides the `~/.kiro` row for this session. |
+| `r` | Reads the central repository again. |
+| `m` | Opens the merge request of the cursor row in the browser. |
+| `y` | Copies the rerun command of a failed row. |
+| `L` | Shows or hides the log. Log records go there, not to the terminal, while the application runs. |
+| `?` | Shows the keys. |
+| `q`, `Ctrl C` | Quits. While a batch runs, the first press ends the running git process, marks the rest skipped and keeps the application open; the second quits. |
+
+Rows that cannot take part are named in one notice with the reason. `o` asks once: it lists
+the files (at most 15, then a count), says that a backup is taken first and how to undo it,
+and `Cancel` is the default button. While a batch runs each row shows its own bar in the
+State column, the bottom line shows the total, and `p`, `l`, `o`, `r` and `g` are disabled.
+After the batch a notice says what happened (`Pushed 4 · failed 1`), a failed row keeps
+`✗ failed` with the reason in the detail pane, and the table is read again in place. On
+exit the summary of everything done in the session is printed to the terminal, so the
+scrollback keeps the merge request links. The exit code is 5 when anything failed.
+
+The detail pane sits beside the table at 120 columns or more, below it from 80 to 119, and
+is hidden under 80. A resize moves it at once. With no repositories registered the
+application shows `No repositories yet. Run: steersync fleet scan ~/code`.
+
+`--plain` prints the status table instead, and so does `ui.mode: plain`. The table is also
+printed without asking when standard input or output is not a terminal, when `TERM` is
+empty or `dumb`, or when `CI` or `STEERSYNC_PLAIN` is set. `ui.theme` names the Textual
+theme (default `textual-dark`), and `NO_COLOR` turns colour off. Every state is a glyph and
+a word, so nothing depends on colour.
+
+Progress is honest. A push or pull is a fixed sequence of weighted phases
+(`ui.progress.weights`). The refresh and the transfer move with the percentages git
+reports; any other phase moves by its expected duration up to 90 percent, then waits for
+the phase to end. The bar never goes backwards and reaches 100 percent only when the
+repository is done. See [Progress](configuration.md#progress).
+
+The same actions take flags for scripts:
 
 ```bash
 steersync fleet push --repo ~/code/a --repo ~/code/b      # or --state local-ahead, or --all
@@ -51,12 +97,12 @@ steersync fleet pull --all --yes
 steersync fleet status --json                            # the stable machine readable view
 ```
 
-Push and pull show one plan, a step per repository, and ask once (one checkbox; `--yes`
-applies the default selection; without a terminal they exit 2 naming `--yes`). Each
-repository gets its own proposal branch and merge request, exactly as `steersync push` in
-that repository would. One failure never stops the others: the summary lists what was
-done, skipped and failed, each failure with the command to rerun it, and the exit code is 5
-when anything failed.
+On the command line, push and pull show one plan, a step per repository, and ask once (one
+checkbox; `--yes` applies the default selection; without a terminal they exit 2 naming
+`--yes`). Each repository gets its own proposal branch and merge request, exactly as
+`steersync push` in that repository would. One failure never stops the others: the summary
+lists what was done, skipped and failed, each failure with the command to rerun it, and the
+exit code is 5 when anything failed.
 
 **Local edits are never lost.** `fleet pull` keeps every file you edited locally and says
 so. For a repository whose local edits also changed centrally, the plan has a separate
@@ -124,7 +170,7 @@ The counts are shown as `+added ~updated -deleted`. The repository's state is th
 applies: `error`, `diverged` (any conflict), `proposed` (local changes already on an open
 proposal branch), `local-ahead`, `central-ahead`, `in-sync`. Rows that cannot be compared
 are `missing` (the folder is gone) or `unconfigured` (for example no `origin` remote); the
-note says why. The `g` row is `~/.kiro`, compared with `global/` in the central repository; it is shown
+line under the table says why. The `g` row is `~/.kiro`, compared with `global/` in the central repository; it is shown
 only with `--global`, `fleet.include_global: true` or `--repo ~/.kiro`.
 
 When the central repository cannot be reached and a cache clone exists, its rows are shown
@@ -148,14 +194,16 @@ ones keep their meaning):
      "push": {"add": 0, "update": 0, "delete": 0},
      "pull": {"add": 0, "update": 0, "delete": 0},
      "conflicts": ["steering/rules.md"], "proposal": null, "merge_request": null,
-     "offline": false, "error": null, "proposals": []}
+     "merge_request_iid": null, "offline": false, "error": null, "proposals": []}
   ]
 }
 ```
 
 Remote URLs are shown with any credentials removed. `--state STATE` (repeatable) filters the
 rows. `proposals` lists every open proposal branch of the project on the central
-repository. The exit code is 5 when any row is `error`.
+repository. With a GitLab token, `merge_request` and `merge_request_iid` name the open merge
+request of a `proposed` row; one API call per central repository finds them, and a failure
+there only leaves them `null`. The exit code is 5 when any row is `error`.
 
 The MCP server offers the same report as the read only `fleet_status` tool, so Kiro can
 answer "which of my repositories have unpushed Kiro changes?".
@@ -187,10 +235,9 @@ are listed as skipped (interrupted), the summary is printed and the exit code is
 are written one at a time with a rename, so an interrupted pull never leaves a half written
 file.
 
-On a terminal, bare `steersync fleet` shows the table and offers: details of one repository
-(every file by collection and direction), push, pull, refresh and quit. Push and pull open
-the same plan as one checkbox, with the repositories that have something to do ticked;
-repositories that cannot take part are listed as skipped with the reason.
+On a terminal, bare `steersync fleet` does the same work in the full screen application
+without a plan: the selected rows are the approval (see
+[Working across many repositories](#working-across-many-repositories)).
 
 ### Overwriting local edits
 

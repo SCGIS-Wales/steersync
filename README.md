@@ -75,27 +75,15 @@ scan your code folder once, then work with all of them together:
 
 ```bash
 steersync fleet scan ~/code     # find and remember repositories set up for steersync
-steersync fleet                 # overview; on a terminal it asks what to push or pull
+steersync fleet                 # one full screen application for every repository
 ```
 
-```text
-central: git@gitlab.example.com:platform/kiro-config.git @ 48686f7c (refreshed 1s ago)
-7 repositories, 4 need attention
+![The steersync fleet application](https://raw.githubusercontent.com/SCGIS-Wales/steersync/main/docs/images/fleet.svg)
 
-#   Repository             Project         State           To push    To pull        Note
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-1   ~/code/acme-both       acme/both       diverged        none       none, 1 both   none
-2   ~/code/acme-ahead      acme/ahead      local-ahead     +1 ~0 -0   none           none
-3   ~/code/acme-behind     acme/behind     central-ahead   none       +0 ~1 -0       none
-4   ~/code/acme-proposed   acme/proposed   proposed        +1 ~0 -0   none           kiro-config/acme/proposed
-                                                                                     /tester-70fa698b
-5   ~/code/acme-same       acme/same       in-sync         none       none           none
-6   ~/code/plain           none            unconfigured                              no origin remote to
-                                                                                     derive a project
-7   ~/code/acme-gone       none            missing                                   path no longer exists or
-                                                                                     is not a git work tree
-g   ~/.kiro (global)       global          central-ahead   none       +1 ~0 -0       none
-```
+Select rows with `space` (or `a` for every row with something to do), then press `p` to
+push or `l` to pull. There is no question: the selection is the approval. Each row shows its
+own progress bar, and the summary is printed when you quit. `steersync fleet --plain`, a
+pipe or `CI` prints the table instead. For scripts:
 
 ```bash
 steersync fleet pull --all      # bring every repository up to date; local edits are kept

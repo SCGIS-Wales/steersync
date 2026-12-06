@@ -110,9 +110,25 @@ git config --global http.sslCAInfo /etc/ssl/certs/corp-example-ca.pem
 export SSL_CERT_FILE=/etc/ssl/certs/corp-example-ca.pem
 ```
 
+## The fleet application
+
+```yaml
+ui:
+  mode: auto            # auto | tui | plain
+  theme: textual-dark   # any Textual theme name
+```
+
+`ui.mode: auto` opens the full screen application for bare `steersync fleet` on a terminal
+and prints the table otherwise; `plain` always prints the table. `tui` still prints the
+table when the terminal cannot take the application: standard input or output is not a
+terminal, `TERM` is empty or `dumb`, or `CI` or `STEERSYNC_PLAIN` is set. `--plain` does the
+same for one run. An unknown `ui.theme` leaves the default theme. See
+[steersync fleet](fleet.md#working-across-many-repositories).
+
 ## Progress
 
-`push` and `pull` show a progress bar on a terminal. `--quiet`, `--json` and output that is
+`push` and `pull` show a progress bar on a terminal, and so does each row of the fleet
+application. `--quiet`, `--json` and output that is
 not a terminal turn it off. The MCP server sends the same percentages as progress
 notifications.
 
