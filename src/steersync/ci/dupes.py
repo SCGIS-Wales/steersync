@@ -266,7 +266,7 @@ def repeated_rules(
     return _rules(changed, corpus, _keys(corpus), rule_min_words)
 
 
-def _exact_message(group: tuple[str, ...], global_dir: str) -> str:
+def exact_message(group: tuple[str, ...], global_dir: str) -> str:
     prefix = global_dir.rstrip("/") + "/"
     in_global = [p for p in group if p.startswith(prefix)]
     others = [p for p in group if not p.startswith(prefix)]
@@ -309,7 +309,7 @@ def duplicate_findings(
                         check="duplicate-exact",
                         path=touched[0],
                         level="error" if gate else "warning",
-                        message=_exact_message(group, global_dir),
+                        message=exact_message(group, global_dir),
                         exit_code=EXIT_DUPLICATE if gate else 0,
                     )
                 )
