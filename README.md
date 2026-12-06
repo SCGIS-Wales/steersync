@@ -105,6 +105,12 @@ for what each state means and how overwrites are protected.
 | Find the merge request | `steersync mr` (needs a GitLab token in `GITLAB_TOKEN`). |
 | Check the setup | `steersync doctor`, and `steersync fleet doctor` for every repository. |
 | Validate the configuration | `steersync lint`. |
+| Start a new steering file, skill, agent, hook or prompt | `steersync new steering api-rules` (it passes lint as written). |
+| Understand a lint finding or exit code | `steersync explain fm-yaml`, `steersync explain 4`. |
+| See what Kiro loads on every request | `steersync budget` (token estimates). |
+| Find or trace central content | `steersync search TEXT`, `steersync show PATH`, `steersync why .kiro/steering/x.md`. |
+| Bring rules from Claude, Cursor or Copilot | `steersync import`; `steersync export --to power DIR` writes a Kiro power. |
+| Ask for help with a problem | `steersync doctor --bundle`, then send the zip (secrets are redacted). |
 | Replace your local edits with the central copy | `steersync pull --force`, or `steersync fleet pull --overwrite-local` (backed up first; undo with `steersync fleet restore`). |
 
 ## Documentation

@@ -3,8 +3,12 @@
 Pure functions over :class:`steersync.fleet.RepoStatus`; only :func:`render_status` writes,
 and only to the console it is given. File names and proposal branch names appear with
 ``verbose`` only. Colour never carries meaning on its own: every state is a glyph and a word.
+With a GitLab token the merge requests of the proposals are listed too ("!123 merged 2 hours
+ago"), so "was my change merged?" has an answer.
 """
 
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import NamedTuple
 
 from rich import box
@@ -15,6 +19,7 @@ from rich.text import Text
 from steersync.fleet import Counts, RemoteStatus, RepoStatus, State
 from steersync.fleet_view import GLYPH as GLYPHS
 from steersync.fleet_view import STYLE as STYLES
+from steersync.gitlab import MergeRequestState
 from steersync.lint import LintReport
 
 NONE = "·"
@@ -29,6 +34,7 @@ NEXT_STEPS: dict[State, str] = {
     "missing": "steersync fleet prune",
 }
 BROKEN: frozenset[State] = frozenset({"error", "unconfigured", "missing"})
+MR_WORDS = {"opened": "open", "merged": "merged", "closed": "closed"}
 
 
 class CollectionRow(NamedTuple):
@@ -74,10 +80,50 @@ def collection_rows(row: RepoStatus) -> list[CollectionRow]:
     ]
 
 
-def next_step(row: RepoStatus, lint_errors: int) -> str:
-    """The one command (or action) that moves this repository forward."""
+def _ago(when: datetime | None, now: datetime) -> str:
+    if when is None:
+        return ""
+    seconds = max(0.0, (now - when).total_seconds())
+    if seconds < 90:
+        return " just now"
+    if seconds < 5400:
+        return f" {_plural(round(seconds / 60), 'minute')} ago"
+    if seconds < 172_800:
+        return f" {_plural(round(seconds / 3600), 'hour')} ago"
+    return f" {_plural(round(seconds / 86_400), 'day')} ago"
+
+
+def merge_request_lines(
+    merge_requests: Sequence[MergeRequestState], now: datetime, *, verbose: bool
+) -> list[str]:
+    """One line per merge request: ``!123 open``, ``!123 merged 2 hours ago``."""
+    lines: list[str] = []
+    for mr in merge_requests:
+        word = MR_WORDS.get(mr.state, mr.state)
+        ago = "" if mr.state == "opened" else _ago(mr.changed_at, now)
+        branch = f"  {mr.source_branch}" if verbose else ""
+        lines.append(f"!{mr.iid} {word}{ago}{branch}")
+    return lines
+
+
+def next_step(
+    row: RepoStatus, lint_errors: int, merge_requests: Sequence[MergeRequestState] = ()
+) -> str:
+    """The one command (or action) that moves this repository forward.
+
+    A merged proposal with nothing else open means the change is central now: pull it
+    (unless the repository is already in sync).
+    """
     if lint_errors:
         return "steersync lint --fix"
+    if row.state not in BROKEN and merge_requests:
+        opened = [mr for mr in merge_requests if mr.state == "opened"]
+        if opened:
+            if row.state == "proposed":
+                refs = ", ".join(f"!{mr.iid}" for mr in opened)
+                return f"get the merge request reviewed ({refs})"
+        elif row.state != "in-sync" and any(mr.state == "merged" for mr in merge_requests):
+            return "steersync pull"
     return NEXT_STEPS[row.state]
 
 
@@ -90,7 +136,10 @@ def _heading(row: RepoStatus, remote: RemoteStatus | None) -> list[Text]:
     freshness = "offline, cached copy" if remote.offline else "refreshed"
     commit = (remote.commit or "?")[:8]
     age = _age(remote.cache_age_seconds)
-    return [Text(f"central  {remote.url} @ {commit} ({freshness} {age})"), project]
+    lines = [Text(f"central  {remote.url} @ {commit} ({freshness} {age})")]
+    if remote.upgrade_needed:
+        lines.append(Text(f"upgrade  {remote.upgrade_needed}", style="bold yellow"))
+    return [*lines, project]
 
 
 def _table(rows: list[CollectionRow]) -> Table:
@@ -141,11 +190,14 @@ def render_status(
     console: Console,
     *,
     verbose: bool,
+    merge_requests: Sequence[MergeRequestState] = (),
+    now: datetime | None = None,
 ) -> None:
     """Print the summary of one repository (or ``~/.kiro``) and its next step.
 
     ``remote`` None leaves out the central line: the row has no central repository, or
-    the line was already printed for an earlier row.
+    the line was already printed for an earlier row. ``merge_requests`` (newest first)
+    come from GitLab when a token is set; empty leaves the output as it was.
     """
     for heading in _heading(row, remote):
         console.print(heading, soft_wrap=True)
@@ -162,4 +214,8 @@ def render_status(
         console.print(line, markup=False, highlight=False, soft_wrap=True)
     console.print()
     console.print(_footer(row, lint), markup=False, highlight=False)
-    console.print(f"Next: {next_step(row, len(lint.errors) if lint else 0)}", highlight=False)
+    mr_lines = merge_request_lines(merge_requests, now or datetime.now(UTC), verbose=verbose)
+    for line in mr_lines:
+        console.print(f"merge request {line}", markup=False, highlight=False, soft_wrap=True)
+    step = next_step(row, len(lint.errors) if lint else 0, merge_requests)
+    console.print(f"Next: {step}", highlight=False)

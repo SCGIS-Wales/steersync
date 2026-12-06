@@ -5,6 +5,26 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `steersync new steering|skill|agent|hook|prompt NAME` writes a file that passes lint, with the inclusion mode asked for steering and an `evals/triggers.json` placeholder for skills.
+- `steersync budget` estimates the tokens of steering, skills, agents and AGENTS.md (characters / 4) and what Kiro loads on every request; `--max-always N` exits 4 above N.
+- `steersync explain ID` explains a lint rule id, a fix id or an exit code; `--list` prints every id. A test keeps the catalogue in step with the rules.
+- `steersync import` converts Claude, Cursor, Copilot or AGENTS.md rules into Kiro steering; `steersync export --to power|agents-md` writes a Kiro power or one AGENTS.md.
+- `steersync search`, `show` and `why`: find text in the central repository, print a central file and who receives it, and say where a local file comes from.
+- `steersync completion bash|zsh|fish [--install]`, with completion of collection names and backup ids.
+- `steersync doctor --bundle` writes a redacted support zip with a correlation id.
+- `steersync status` shows each proposal's merge request (open, merged, closed) when a GitLab token is set, and says `steersync pull` once it is merged.
+- `steersync schema export --kind config`; config files steersync writes name the schema for editors.
+- `steersync.central.yaml` in the central repository sets `format` and `min_client`: an older steersync still pulls, shows an upgrade notice and refuses to push (exit 10).
+- Lint rule `mcp-registry-mode` (info, with `lint.mcp_registry_mode: true`) for machines governed by a Kiro MCP registry; `mcp-server-command` no longer warns on registry entries.
+- MCP: resources `steersync://collections`, `steersync://status`, `steersync://rules` and `steersync://effective/{collection}`; prompts `review-steering`, `create-skill` and `explain-lint-finding`; an "Order" block in the server instructions; every tool error names its exit code and the command to run.
+
+### Fixed
+
+- A pull interrupted midway no longer leaves files that the next pull mistakes for local edits: a journal next to the sync record is recovered first. Directories are fsynced after each rename.
+- A GitLab 429 without `Retry-After` waits 60 seconds (capped by the maximum backoff), and GitLab retries share a budget of 20 per run.
+
 ## [0.12.4] - 2026-12-06
 
 ### Changed

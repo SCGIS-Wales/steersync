@@ -1,6 +1,8 @@
+import io
 import json
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,7 @@ from click.testing import CliRunner
 
 from steersync import __version__, hooks, mcp_tools
 from steersync.cli import main
-from steersync.config import Config
+from steersync.config import CONFIG_SCHEMA_URL, Config
 from tests.conftest import PROJECT_SLUG, CentralCommit, central_project, git
 
 
@@ -574,3 +576,148 @@ def test_a_failed_update_check_is_one_note(
     result = runner.invoke(main, ["doctor", "--check-update"])
     assert result.exit_code == 0
     assert "update check failed: <urlopen error no route to host>" in result.stdout
+
+
+# --- schema export --kind config and the schema header -------------------------------------
+
+
+def test_schema_export_config_matches_the_committed_schema(tmp_path: Path) -> None:
+    """Golden: regenerate with `steersync schema export --kind config --out schemas`."""
+    result = CliRunner().invoke(
+        main, ["schema", "export", "--kind", "config", "--out", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    generated = (tmp_path / "config.schema.json").read_text(encoding="utf-8")
+    committed = Path(__file__).parent.parent / "schemas" / "config.schema.json"
+    assert generated == committed.read_text(encoding="utf-8")
+    schema = json.loads(generated)
+    assert schema["$id"] == CONFIG_SCHEMA_URL
+    assert "source_file" not in schema["properties"]
+    assert {"remote", "gitlab", "collections"} <= set(schema["properties"])
+    printed = CliRunner().invoke(main, ["schema", "export", "--kind", "config"])
+    assert json.loads(printed.output) == schema
+
+
+def test_default_config_validates_and_names_its_schema(runner: CliRunner) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    import yaml
+
+    text = runner.invoke(main, ["config", "default"]).output
+    assert text.splitlines()[0] == f"# yaml-language-server: $schema={CONFIG_SCHEMA_URL}"
+    schema = json.loads(
+        (Path(__file__).parent.parent / "schemas" / "config.schema.json").read_text("utf-8")
+    )
+    jsonschema.Draft202012Validator(schema).validate(yaml.safe_load(text))
+    bad = {"remote": {"url": "x", "unknown": 1}}
+    assert list(jsonschema.Draft202012Validator(schema).iter_errors(bad))
+
+
+# --- status with merge request states -------------------------------------------------------
+
+
+class _MrOpener:
+    def __init__(self, items: list[dict[str, object]]) -> None:
+        self.items = items
+        self.urls: list[str] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: float = 0) -> io.BytesIO:
+        del timeout
+        self.urls.append(request.full_url)
+        return io.BytesIO(json.dumps(self.items).encode("utf-8"))
+
+
+def _gitlab_env(monkeypatch: pytest.MonkeyPatch, items: list[dict[str, object]]) -> _MrOpener:
+    opener = _MrOpener(items)
+    monkeypatch.setattr(urllib.request, "urlopen", opener)
+    monkeypatch.setenv("GITLAB_TOKEN", "glpat-test-token-000000000")
+    monkeypatch.setenv("STEERSYNC_GITLAB_API_URL", "https://gitlab.example.com/api/v4")
+    monkeypatch.setenv("STEERSYNC_GITLAB_PROJECT", "acme/kiro-config")
+    return opener
+
+
+def test_status_shows_merge_request_states(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["proposed"])
+    branch = json.loads(CliRunner().invoke(main, ["status", "--json"]).output)["proposals"][0]
+    merged_at = datetime.now(UTC) - timedelta(hours=2, minutes=5)
+    opener = _gitlab_env(
+        monkeypatch,
+        [
+            {"iid": 41, "source_branch": branch, "state": "opened", "web_url": "u/41"},
+            {
+                "iid": 40,
+                "source_branch": "kiro-config/acme/proposed/tester-0123abcd",
+                "state": "merged",
+                "merged_at": merged_at.isoformat(),
+            },
+        ],
+    )
+    result = CliRunner().invoke(main, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "merge request !41 open" in result.output
+    assert "merge request !40 merged 2 hours ago" in result.output
+    assert result.output.rstrip().endswith("Next: get the merge request reviewed (!41)")
+    assert sum("state=all" in url for url in opener.urls) == 1
+    data = json.loads(CliRunner().invoke(main, ["status", "--json", "--no-lint"]).output)
+    assert [(m["iid"], m["state"]) for m in data["merge_requests"]] == [
+        (41, "opened"),
+        (40, "merged"),
+    ]
+    assert data["merge_requests"][0]["source_branch"] == branch
+
+
+def test_status_says_pull_once_merged(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["behind"])
+    _gitlab_env(
+        monkeypatch,
+        [
+            {
+                "iid": 9,
+                "source_branch": "kiro-config/acme/behind/tester-0123abcd",
+                "state": "merged",
+                "merged_at": datetime.now(UTC).isoformat(),
+            }
+        ],
+    )
+    result = CliRunner().invoke(main, ["status"])
+    assert "merge request !9 merged just now" in result.output
+    assert result.output.rstrip().endswith("Next: steersync pull")
+
+
+def test_status_without_a_token_is_unchanged(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["proposed"])
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no request without a token")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    result = CliRunner().invoke(main, ["status"])
+    assert "merge request !" not in result.output
+    data = json.loads(CliRunner().invoke(main, ["status", "--json", "--no-lint"]).output)
+    assert data["merge_requests"] is None
+
+
+def test_status_merge_request_failures_are_quiet(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["proposed"])
+    monkeypatch.setenv("GITLAB_TOKEN", "glpat-test-token-000000000")
+    monkeypatch.delenv("STEERSYNC_GITLAB_API_URL", raising=False)  # local central: no API URL
+    data = json.loads(CliRunner().invoke(main, ["status", "--json", "--no-lint"]).output)
+    assert data["merge_requests"] == []
+    _gitlab_env(monkeypatch, [])
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("unreachable")),
+    )
+    result = CliRunner().invoke(main, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "merge request !" not in result.output
+    assert result.output.rstrip().endswith("Next: get the merge request reviewed")

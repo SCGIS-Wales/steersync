@@ -46,17 +46,54 @@ class RetryEvent(NamedTuple):
         )
 
 
-class RetryExhaustedError(Exception):
-    """Every attempt failed with a retryable error."""
+DEFAULT_RUN_RETRIES = 20
+BUDGET_USED_UP = "retry budget for this run used up"
 
-    def __init__(self, operation: str, attempts: int, elapsed: float, last: BaseException) -> None:
-        super().__init__(
-            f"{operation} failed after {attempts} attempts over {elapsed:.0f}s: {last}"
-        )
+
+class RetryBudget:
+    """A cap on retries shared by every call of one command run.
+
+    Without it, many calls that each retry fully could keep a run busy for a long time
+    against a struggling server.
+    """
+
+    def __init__(self, total: int = DEFAULT_RUN_RETRIES) -> None:
+        self.total = total
+        self.used = 0
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.total - self.used)
+
+    def take(self) -> bool:
+        """Spend one retry; ``False`` when none is left."""
+        if self.used >= self.total:
+            return False
+        self.used += 1
+        return True
+
+
+class RetryExhaustedError(Exception):
+    """Every attempt failed with a retryable error, or the run's retry budget ran out."""
+
+    def __init__(
+        self,
+        operation: str,
+        attempts: int,
+        elapsed: float,
+        last: BaseException,
+        *,
+        budget_exhausted: bool = False,
+    ) -> None:
+        message = f"{operation} failed after {attempts} attempts over {elapsed:.0f}s: {last}"
+        if budget_exhausted:
+            message = f"{message} ({BUDGET_USED_UP})"
+        super().__init__(message)
         self.operation = operation
         self.attempts = attempts
         self.elapsed = elapsed
         self.last = last
+        self.budget_exhausted = budget_exhausted
 
 
 def backoff_delay(
@@ -80,8 +117,13 @@ def call_with_retry[T](
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     uniform: Callable[[float, float], float] = random.uniform,
+    budget: RetryBudget | None = None,
 ) -> T:
-    """Run ``func`` until it succeeds, a failure is not retryable, or attempts run out."""
+    """Run ``func`` until it succeeds, a failure is not retryable, or attempts run out.
+
+    With a ``budget`` every retry spends one from it; when it is empty the call fails
+    as if its own attempts had run out.
+    """
     started = clock()
     attempt = 0
     while True:
@@ -95,6 +137,10 @@ def call_with_retry[T](
             allowed = min(policy.attempts, decision.max_attempts or policy.attempts)
             if attempt >= allowed:
                 raise RetryExhaustedError(operation, attempt, clock() - started, exc) from exc
+            if budget is not None and not budget.take():
+                raise RetryExhaustedError(
+                    operation, attempt, clock() - started, exc, budget_exhausted=True
+                ) from exc
             delay = (
                 min(decision.delay, policy.max_delay)
                 if decision.delay is not None

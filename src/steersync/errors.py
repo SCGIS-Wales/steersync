@@ -56,3 +56,9 @@ class GitLabError(SteersyncError):
     """A GitLab API call failed or the token for it is missing."""
 
     exit_code = 9
+
+
+class ClientTooOldError(SteersyncError):
+    """The central repository needs a newer steersync than the one installed."""
+
+    exit_code = 10

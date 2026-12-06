@@ -335,6 +335,9 @@ lint:
     dup_rule_min_chars: 24
   # Findings at or above this severity make `steersync lint` exit 4.
   fail_level: error
+  # Set true where a Kiro MCP registry governs the machines: only mcp.json servers
+  # declared {"type": "registry"} run there, and the others are reported (info).
+  mcp_registry_mode: false
   # steersync lint --fix: safe fixes apply after a backup; unsafe ones need
   # --unsafe-fixes or a selection; never means report only.
   fix:

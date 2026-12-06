@@ -106,6 +106,7 @@ Scripts and assets are scanned for secrets; there is no per file size limit (the
 | Rule | Severity | Check | Source |
 |---|---|---|---|
 | `json-syntax` | error | Valid JSON. | MCP configuration |
+| `mcp-registry-mode` | info | A server in `mcp.json` not declared `{"type": "registry"}`, which a Kiro MCP registry would hide. Only with `lint.mcp_registry_mode: true`. | MCP configuration |
 | `mcp-literal-secret` | error | A secret looking `env` or `headers` entry (token, secret, password, API key, `Authorization`) or `oauth.clientSecret` holds a literal value instead of `${VAR}`. | MCP configuration |
 | `mcp-oauth` | error, warning | `oauth.mode` is `browser`, `enterprise` or `auto`; `clientMetadataUrl` is `https://`; Kiro ignores it when `clientSecret` is set. | MCP configuration |
 | `mcp-timeout`, `mcp-shape` (errors) | error | `timeout`, `timeoutMs` and `requestTimeout` (milliseconds per call) are positive integers; `autoApprove` and `disabledTools` are lists of names, `oauthScopes` a list of strings, `disabled` a boolean. | MCP configuration, Custom agents configuration reference |

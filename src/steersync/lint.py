@@ -421,17 +421,19 @@ def _profile_settings(
     data, syntax = _parse_json(doc)
     findings.extend(syntax)
     if not syntax:
-        findings.extend(_issues(doc, _settings_issues(PurePosixPath(doc.relative_path).name, data)))
+        findings.extend(
+            _issues(doc, _settings_issues(PurePosixPath(doc.relative_path).name, data, config))
+        )
         if config.practices:
             findings.extend(_warnings(practices.settings_findings(doc, data)))
     findings.extend(_secret_findings(doc, config))
     return findings
 
 
-def _settings_issues(name: str, data: object) -> list[kiro_rules.Issue]:
+def _settings_issues(name: str, data: object, config: LintConfig) -> list[kiro_rules.Issue]:
     match name:
         case "mcp.json":
-            return kiro_rules.mcp_issues(data)
+            return kiro_rules.mcp_issues(data, registry_mode=config.mcp_registry_mode)
         case "sandbox.json":
             return kiro_rules.sandbox_issues(data)
         case "cli.json":

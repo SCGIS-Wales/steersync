@@ -7,7 +7,10 @@ Requires the ``mcp`` extra: ``uvx --from "steersync[mcp]" steersync mcp`` (or th
 * every tool returns a typed pydantic report, published as its output schema and
   returned as structured content;
 * failures come back as tool results with ``isError`` set (``ToolError``), carrying the
-  message the agent should show the user;
+  message the agent should show the user: the error, its exit code, the reason and the
+  terminal command that shows or fixes it (:func:`describe_error`);
+* read only data is also published as resources, and guided tasks as prompts
+  (:mod:`steersync.mcp_resources`);
 * pull and push report progress while they run;
 * a forced pull, which overwrites local edits, asks the user through elicitation when
   the client supports it (multi round trip requests on 2026-07-28), and otherwise
@@ -42,13 +45,24 @@ from mcp.server.mcpserver import (
     ElicitationResult,
     Resolve,
 )
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, JsonValue, create_model
 
-from steersync import __version__, gitops, mcp_plans, mcp_tools, progress
+from steersync import __version__, backups, gitops, mcp_plans, mcp_resources, mcp_tools, progress
 from steersync.config import MCP_GRACE_SECONDS, McpConfig, load_config
-from steersync.errors import SteersyncError
+from steersync.errors import (
+    ClientTooOldError,
+    ConfigError,
+    GitError,
+    GitLabError,
+    LimitExceededError,
+    LintError,
+    LockTimeoutError,
+    SteersyncError,
+    SyncConflictError,
+    UnsafePathError,
+)
 from steersync.logging_utils import configure_logging
 from steersync.plan import default_selection, pending
 from steersync.progress import Meter, OnTick, Tick
@@ -89,7 +103,20 @@ only; covers every repository set up for steersync on this machine.
 agent engine and agent files against the V3 baseline. Read only; never starts a chat, so it \
 costs no Kiro credits.
 Results are structured JSON. A failed call is returned as an error result whose text the \
-user should see verbatim.
+user should see verbatim: the error, its steersync exit code, the reason and the terminal \
+command that shows or fixes it.
+
+Order:
+- Before push_kiro_config, call diff_kiro_config (or push_kiro_config with dry_run=true) \
+and show the user what will be proposed.
+- When the diff shows central changes not yet here, call pull_kiro_config before \
+push_kiro_config.
+- Call apply_fixes only with a plan_id from propose_fixes whose diffs the user saw.
+- Call apply_plan only with a plan_id from plan_setup or plan_fleet that the user \
+approved. On stale_plan, plan again and show the new plan.
+
+Resources (read without a tool call): steersync://collections, steersync://status, \
+steersync://rules, steersync://effective/{collection}.
 """
 
 Cwd = Annotated[
@@ -210,7 +237,60 @@ def _budget_seconds() -> float:
         return float(McpConfig().tool_budget_seconds)
 
 
-async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
+class ErrorGuide(NamedTuple):
+    """How a failure is named to the agent and what a person runs to see or fix it."""
+
+    words: str
+    command: str
+
+
+# The first class in an exception's MRO found here wins, so subclasses come first.
+ERROR_GUIDE: dict[type[BaseException], ErrorGuide] = {
+    mcp_plans.StalePlanError: ErrorGuide(
+        "stale plan", "steersync setup (or steersync lint --fix) to plan again"
+    ),
+    ConfigError: ErrorGuide("configuration error", "steersync config validate"),
+    GitError: ErrorGuide("git error", "steersync doctor"),
+    LintError: ErrorGuide("lint error", "steersync lint --fix, then steersync explain <rule-id>"),
+    SyncConflictError: ErrorGuide(
+        "sync conflict", "steersync status --verbose, then steersync pull"
+    ),
+    UnsafePathError: ErrorGuide("unsafe path", "steersync config collections"),
+    LimitExceededError: ErrorGuide("limit exceeded", "steersync config show"),
+    LockTimeoutError: ErrorGuide(
+        "lock timeout", "wait for the other steersync, then retry; steersync fleet doctor"
+    ),
+    backups.BackupError: ErrorGuide("backup error", "steersync restore --list"),
+    ClientTooOldError: ErrorGuide(
+        "steersync too old", "uv tool upgrade steersync, then steersync doctor --kiro"
+    ),
+    GitLabError: ErrorGuide("GitLab error", "set GITLAB_TOKEN, then steersync doctor"),
+    SteersyncError: ErrorGuide("steersync error", "steersync doctor"),
+    OSError: ErrorGuide("file system error", "steersync doctor"),
+}
+UNEXPECTED = ErrorGuide("internal error", "steersync doctor, and report the error")
+
+
+def describe_error(exc: BaseException) -> str:
+    """The error text an agent reads: kind and exit code, reason, and the next command."""
+    guide = next((ERROR_GUIDE[c] for c in type(exc).__mro__ if c in ERROR_GUIDE), None)
+    if guide is None:
+        guide, reason = UNEXPECTED, f"unexpected {type(exc).__name__}: {exc}"
+    else:
+        reason = str(exc) or type(exc).__name__
+    code = exc.exit_code if isinstance(exc, SteersyncError) else 1
+    return (
+        f"{guide.words} (steersync exit code {code}): {reason}. "
+        f"To see or fix it in a terminal, run: {guide.command}"
+    )
+
+
+async def _run[T](
+    work: Callable[[], T],
+    *,
+    lock_key: str | None = None,
+    error: Callable[[str], Exception] = ToolError,
+) -> T:
     """Run blocking steersync work off the event loop inside the time budget.
 
     Every failure becomes a tool error, so the session always stays usable: steersync and
@@ -218,7 +298,8 @@ async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
     standard error and named. Work still running when the budget and its grace run out,
     or when the client cancels the call, has its git process group ended and starts no
     further git. ``lock_key`` (writing tools) makes calls for one repository wait for
-    each other.
+    each other. ``error`` builds the raised error (``ResourceError`` for resources); its
+    text comes from :func:`describe_error`.
     """
     budget = _budget_seconds()
     stop = threading.Event()
@@ -236,16 +317,22 @@ async def _run[T](work: Callable[[], T], *, lock_key: str | None = None) -> T:
                 gitops.terminate_running(stop)
                 raise
     except (SteersyncError, OSError) as exc:
-        raise ToolError(str(exc)) from exc
+        raise error(describe_error(exc)) from exc
     except Exception as exc:
         log.exception("unexpected failure in a tool call")
-        raise ToolError(f"unexpected {type(exc).__name__}: {exc}") from exc
+        raise error(describe_error(exc)) from exc
     if finished:
         return finished[0]
-    raise ToolError(
-        f"steersync did not finish within {budget:.0f} s; "
-        "run diff_kiro_config to see what was applied"
+    raise error(
+        f"timeout: steersync did not finish within {budget:.0f} s; "
+        "run diff_kiro_config to see what was applied "
+        "(in a terminal: steersync status --verbose)"
     )
+
+
+async def _read(work: Callable[[], str]) -> str:
+    """Run a resource read like a tool call; failures become resource errors."""
+    return await _run(work, error=ResourceError)
 
 
 async def pull_kiro_config(
@@ -619,16 +706,23 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     "apply_fixes": ToolSpec(apply_fixes, "Apply lint fixes", read_only=False, open_world=False),
 }
 READ_ONLY_TOOLS: tuple[str, ...] = tuple(n for n, s in TOOL_SPECS.items() if s.read_only)
-# The tool list and server description never change while the server runs and do not
-# depend on who asks, so clients may cache them for an hour and share the copy.
+# The tool, resource and prompt lists and the server description never change while the
+# server runs and do not depend on who asks, so clients may cache them for an hour and share
+# the copy. Resource contents change, so reads are not cached.
 CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
-    "tools/list": CacheHint(ttl_ms=3_600_000, scope="public"),
-    "server/discover": CacheHint(ttl_ms=3_600_000, scope="public"),
+    method: CacheHint(ttl_ms=3_600_000, scope="public")
+    for method in (
+        "tools/list",
+        "server/discover",
+        "resources/list",
+        "resources/templates/list",
+        "prompts/list",
+    )
 }
 
 
 def build_server() -> MCPServer:
-    """Create the MCP server with every tool registered."""
+    """Create the MCP server with every tool, resource and prompt registered."""
     server = MCPServer(
         "steersync",
         title="steersync",
@@ -647,6 +741,7 @@ def build_server() -> MCPServer:
         server.tool(name=name, title=spec.title, annotations=annotations, structured_output=True)(
             spec.func
         )
+    mcp_resources.register(server, _read)
     return server
 
 

@@ -140,6 +140,20 @@ steersync push -c hooks -m "hooks: format terraform on save"
 steersync lint
 ```
 
+## Format and minimum version
+
+An optional `steersync.central.yaml` at the root of the central repository sets `format`
+(the layout version, currently 1) and `min_client`, the oldest steersync allowed to push,
+in quotes:
+
+```yaml
+format: 1
+min_client: "0.13.0"
+```
+
+An older steersync still pulls, with an upgrade notice in `pull` and `status`, but refuses to
+push (exit 10) until it is upgraded with `uv tool upgrade steersync`.
+
 ## Line endings
 
 steersync compares text files with line endings normalised, so a Windows checkout with

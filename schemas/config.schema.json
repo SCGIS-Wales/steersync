@@ -1,0 +1,2030 @@
+{
+  "$defs": {
+    "BranchConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "hash_length": {
+          "default": 8,
+          "maximum": 64,
+          "minimum": 6,
+          "title": "Hash Length",
+          "type": "integer"
+        },
+        "supersede_own": {
+          "default": true,
+          "title": "Supersede Own",
+          "type": "boolean"
+        },
+        "template": {
+          "default": "kiro-config/{project}/{user}-{hash}",
+          "minLength": 1,
+          "title": "Template",
+          "type": "string"
+        },
+        "user_from": {
+          "default": [
+            "os",
+            "email",
+            "name"
+          ],
+          "items": {
+            "enum": [
+              "os",
+              "email",
+              "name"
+            ],
+            "type": "string"
+          },
+          "title": "User From",
+          "type": "array"
+        },
+        "warn_existing": {
+          "default": true,
+          "title": "Warn Existing",
+          "type": "boolean"
+        }
+      },
+      "title": "BranchConfig",
+      "type": "object"
+    },
+    "BudgetsConfig": {
+      "additionalProperties": false,
+      "description": "Context budgets: what loads on every turn, and skill size.",
+      "properties": {
+        "always_chars": {
+          "default": 49152,
+          "minimum": 1,
+          "title": "Always Chars",
+          "type": "integer"
+        },
+        "chars_per_token": {
+          "default": 4,
+          "minimum": 1,
+          "title": "Chars Per Token",
+          "type": "integer"
+        },
+        "dup_rule_min_chars": {
+          "default": 24,
+          "minimum": 1,
+          "title": "Dup Rule Min Chars",
+          "type": "integer"
+        },
+        "skill_lines": {
+          "default": 500,
+          "minimum": 1,
+          "title": "Skill Lines",
+          "type": "integer"
+        },
+        "skill_tokens": {
+          "default": 5000,
+          "minimum": 1,
+          "title": "Skill Tokens",
+          "type": "integer"
+        }
+      },
+      "title": "BudgetsConfig",
+      "type": "object"
+    },
+    "CollectionConfig": {
+      "additionalProperties": false,
+      "description": "One kind of Kiro content that is synced as a unit.\n\nA collection maps a directory in the workspace (and optionally one under the\nKiro home) onto a directory in the central repository, and says which files\ninside it are synced and how they are validated.",
+      "properties": {
+        "central_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Central Dir"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Description",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "exclude": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "git_exclude": {
+          "default": true,
+          "title": "Git Exclude",
+          "type": "boolean"
+        },
+        "global_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Global Path"
+        },
+        "include": {
+          "default": [
+            "**/*"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Include",
+          "type": "array"
+        },
+        "lint": {
+          "default": "generic",
+          "enum": [
+            "steering",
+            "markdown",
+            "spec",
+            "knowledge",
+            "skill",
+            "agent",
+            "hooks",
+            "settings",
+            "prompt",
+            "workflow",
+            "kiroignore",
+            "review",
+            "json",
+            "generic"
+          ],
+          "title": "Lint",
+          "type": "string"
+        },
+        "max_depth": {
+          "anyOf": [
+            {
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Depth"
+        },
+        "workspace_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workspace Path"
+        }
+      },
+      "title": "CollectionConfig",
+      "type": "object"
+    },
+    "FieldSpec": {
+      "additionalProperties": false,
+      "description": "One organisational metadata field (lint.frontmatter.metadata_fields).",
+      "properties": {
+        "allowed": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed",
+          "type": "array"
+        },
+        "enum": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Enum",
+          "type": "array"
+        },
+        "list": {
+          "default": false,
+          "title": "List",
+          "type": "boolean"
+        },
+        "pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pattern"
+        },
+        "separator": {
+          "default": ",",
+          "title": "Separator",
+          "type": "string"
+        },
+        "type": {
+          "default": "string",
+          "enum": [
+            "string",
+            "date"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "warn_when_past": {
+          "default": false,
+          "title": "Warn When Past",
+          "type": "boolean"
+        }
+      },
+      "title": "FieldSpec",
+      "type": "object"
+    },
+    "FixConfig": {
+      "additionalProperties": false,
+      "description": "steersync lint --fix: the fix catalogue's safety classes and the guards.",
+      "properties": {
+        "engine": {
+          "default": "pymarkdown",
+          "enum": [
+            "pymarkdown",
+            "builtin"
+          ],
+          "title": "Engine",
+          "type": "string"
+        },
+        "extend_safe_fixes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Extend Safe Fixes",
+          "type": "array"
+        },
+        "extend_unsafe_fixes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Extend Unsafe Fixes",
+          "type": "array"
+        },
+        "max_passes": {
+          "default": 100,
+          "minimum": 1,
+          "title": "Max Passes",
+          "type": "integer"
+        },
+        "require_clean_git": {
+          "default": true,
+          "title": "Require Clean Git",
+          "type": "boolean"
+        },
+        "safety": {
+          "additionalProperties": {
+            "enum": [
+              "safe",
+              "unsafe",
+              "never"
+            ],
+            "type": "string"
+          },
+          "title": "Safety",
+          "type": "object"
+        },
+        "unfixable": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Unfixable",
+          "type": "array"
+        }
+      },
+      "title": "FixConfig",
+      "type": "object"
+    },
+    "FleetConfig": {
+      "additionalProperties": false,
+      "description": "`steersync fleet`: every initialised repository on this machine.",
+      "properties": {
+        "backup_keep_days": {
+          "default": 14,
+          "maximum": 3650,
+          "minimum": 1,
+          "title": "Backup Keep Days",
+          "type": "integer"
+        },
+        "backup_max_bytes": {
+          "default": 536870912,
+          "minimum": 1048576,
+          "title": "Backup Max Bytes",
+          "type": "integer"
+        },
+        "include_global": {
+          "default": false,
+          "title": "Include Global",
+          "type": "boolean"
+        },
+        "max_workers": {
+          "default": 0,
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Max Workers",
+          "type": "integer"
+        },
+        "refresh_max_age_seconds": {
+          "default": 300,
+          "maximum": 86400,
+          "minimum": 0,
+          "title": "Refresh Max Age Seconds",
+          "type": "integer"
+        },
+        "scan_max_depth": {
+          "default": 4,
+          "maximum": 12,
+          "minimum": 1,
+          "title": "Scan Max Depth",
+          "type": "integer"
+        }
+      },
+      "title": "FleetConfig",
+      "type": "object"
+    },
+    "ForbiddenPattern": {
+      "additionalProperties": false,
+      "description": "A regular expression that must not appear in a steering document.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "pattern": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "pattern",
+        "message"
+      ],
+      "title": "ForbiddenPattern",
+      "type": "object"
+    },
+    "FrontMatterConfig": {
+      "additionalProperties": false,
+      "description": "Kiro native keys versus organisational metadata in steering and skill front matter.",
+      "properties": {
+        "allowed_extra_keys": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Extra Keys",
+          "type": "array"
+        },
+        "knowledge_keys": {
+          "default": [
+            "title",
+            "domain",
+            "verified_on",
+            "sources",
+            "relations"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Knowledge Keys",
+          "type": "array"
+        },
+        "metadata_fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FieldSpec"
+          },
+          "title": "Metadata Fields",
+          "type": "object"
+        },
+        "metadata_key": {
+          "default": "metadata",
+          "title": "Metadata Key",
+          "type": "string"
+        },
+        "metadata_placement": {
+          "default": "embedded",
+          "enum": [
+            "embedded",
+            "sidecar"
+          ],
+          "title": "Metadata Placement",
+          "type": "string"
+        },
+        "sidecar": {
+          "default": ".kiro/steersync.meta.yaml",
+          "title": "Sidecar",
+          "type": "string"
+        }
+      },
+      "title": "FrontMatterConfig",
+      "type": "object"
+    },
+    "GitConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "binary": {
+          "default": "git",
+          "minLength": 1,
+          "title": "Binary",
+          "type": "string"
+        },
+        "clone_depth": {
+          "default": 1,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Clone Depth",
+          "type": "integer"
+        },
+        "https_token_auth": {
+          "default": false,
+          "title": "Https Token Auth",
+          "type": "boolean"
+        },
+        "probe_timeout_seconds": {
+          "default": 15,
+          "maximum": 300,
+          "minimum": 1,
+          "title": "Probe Timeout Seconds",
+          "type": "integer"
+        },
+        "retries": {
+          "default": 2,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
+        "retry_backoff_seconds": {
+          "default": 2.0,
+          "maximum": 60,
+          "minimum": 0,
+          "title": "Retry Backoff Seconds",
+          "type": "number"
+        },
+        "retry_max_backoff_seconds": {
+          "default": 30.0,
+          "maximum": 600,
+          "minimum": 0,
+          "title": "Retry Max Backoff Seconds",
+          "type": "number"
+        },
+        "timeout_seconds": {
+          "default": 120,
+          "maximum": 3600,
+          "minimum": 5,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "GitConfig",
+      "type": "object"
+    },
+    "GitLabConfig": {
+      "additionalProperties": false,
+      "description": "Merge request automation through the GitLab REST API (optional).",
+      "properties": {
+        "api_url": {
+          "default": "",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "auto_merge_request": {
+          "default": true,
+          "title": "Auto Merge Request",
+          "type": "boolean"
+        },
+        "labels": {
+          "default": [
+            "kiro-config"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "project": {
+          "default": "",
+          "title": "Project",
+          "type": "string"
+        },
+        "remove_source_branch": {
+          "default": true,
+          "title": "Remove Source Branch",
+          "type": "boolean"
+        },
+        "retries": {
+          "default": 3,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
+        "retry_backoff_seconds": {
+          "default": 1.0,
+          "maximum": 60,
+          "minimum": 0,
+          "title": "Retry Backoff Seconds",
+          "type": "number"
+        },
+        "retry_max_backoff_seconds": {
+          "default": 30.0,
+          "maximum": 600,
+          "minimum": 0,
+          "title": "Retry Max Backoff Seconds",
+          "type": "number"
+        },
+        "retry_not_found": {
+          "default": true,
+          "title": "Retry Not Found",
+          "type": "boolean"
+        },
+        "retry_statuses": {
+          "default": [
+            429,
+            502,
+            503,
+            504
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "title": "Retry Statuses",
+          "type": "array"
+        },
+        "squash": {
+          "default": false,
+          "title": "Squash",
+          "type": "boolean"
+        },
+        "target_branch": {
+          "default": "",
+          "title": "Target Branch",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 30,
+          "maximum": 300,
+          "minimum": 5,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "token_env": {
+          "default": "GITLAB_TOKEN",
+          "minLength": 1,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Token Env",
+          "type": "string"
+        }
+      },
+      "title": "GitLabConfig",
+      "type": "object"
+    },
+    "HookConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "max_output_chars": {
+          "default": 3000,
+          "maximum": 100000,
+          "minimum": 200,
+          "title": "Max Output Chars",
+          "type": "integer"
+        },
+        "strict": {
+          "default": false,
+          "title": "Strict",
+          "type": "boolean"
+        },
+        "timeout_seconds": {
+          "default": 60,
+          "maximum": 3600,
+          "minimum": 5,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "HookConfig",
+      "type": "object"
+    },
+    "KiroConfig": {
+      "additionalProperties": false,
+      "description": "The oldest Kiro releases steersync supports (the V3 harness and its schema).",
+      "properties": {
+        "min_cli_version": {
+          "default": "3.1.0",
+          "title": "Min Cli Version",
+          "type": "string"
+        },
+        "min_ide_version": {
+          "default": "1.4.86",
+          "title": "Min Ide Version",
+          "type": "string"
+        },
+        "verified_cli_version": {
+          "default": "3.8.1",
+          "title": "Verified Cli Version",
+          "type": "string"
+        }
+      },
+      "title": "KiroConfig",
+      "type": "object"
+    },
+    "KiroLimitsConfig": {
+      "additionalProperties": false,
+      "description": "Documented Kiro limits for file:// agent resources (Kiro CLI 3.1).",
+      "properties": {
+        "agent_file_resources_chars": {
+          "default": 100000,
+          "minimum": 1,
+          "title": "Agent File Resources Chars",
+          "type": "integer"
+        },
+        "agent_file_resources_max": {
+          "default": 32,
+          "minimum": 1,
+          "title": "Agent File Resources Max",
+          "type": "integer"
+        },
+        "file_bytes_skip": {
+          "default": 1048576,
+          "minimum": 1,
+          "title": "File Bytes Skip",
+          "type": "integer"
+        },
+        "file_chars_truncate": {
+          "default": 50000,
+          "minimum": 1,
+          "title": "File Chars Truncate",
+          "type": "integer"
+        },
+        "review_file_bytes": {
+          "default": 131072,
+          "minimum": 1,
+          "title": "Review File Bytes",
+          "type": "integer"
+        }
+      },
+      "title": "KiroLimitsConfig",
+      "type": "object"
+    },
+    "KnowledgeLintConfig": {
+      "additionalProperties": false,
+      "description": "Knowledge notes are retrieved in chunks: keep the summary early and sections short.",
+      "properties": {
+        "frontmatter_chars": {
+          "default": 600,
+          "minimum": 1,
+          "title": "Frontmatter Chars",
+          "type": "integer"
+        },
+        "max_age_days": {
+          "default": 90,
+          "minimum": 1,
+          "title": "Max Age Days",
+          "type": "integer"
+        },
+        "section_words": {
+          "default": 250,
+          "minimum": 1,
+          "title": "Section Words",
+          "type": "integer"
+        },
+        "summary_within_lines": {
+          "default": 5,
+          "minimum": 1,
+          "title": "Summary Within Lines",
+          "type": "integer"
+        }
+      },
+      "title": "KnowledgeLintConfig",
+      "type": "object"
+    },
+    "LintConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_fields": {
+          "default": [
+            "name",
+            "description",
+            "prompt",
+            "model",
+            "tools",
+            "excludedTools",
+            "permissions",
+            "resources",
+            "mcpServers",
+            "hooks",
+            "includeMcpJson",
+            "includePowers",
+            "welcomeMessage"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Agent Fields",
+          "type": "array"
+        },
+        "budgets": {
+          "$ref": "#/$defs/BudgetsConfig",
+          "default": {
+            "always_chars": 49152,
+            "chars_per_token": 4,
+            "dup_rule_min_chars": 24,
+            "skill_lines": 500,
+            "skill_tokens": 5000
+          }
+        },
+        "fail_level": {
+          "default": "error",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "title": "Fail Level",
+          "type": "string"
+        },
+        "file_reference_check": {
+          "default": true,
+          "title": "File Reference Check",
+          "type": "boolean"
+        },
+        "fix": {
+          "$ref": "#/$defs/FixConfig",
+          "default": {
+            "engine": "pymarkdown",
+            "extend_safe_fixes": [],
+            "extend_unsafe_fixes": [],
+            "max_passes": 100,
+            "require_clean_git": true,
+            "safety": {
+              "file-bom": "safe",
+              "file-eol": "safe",
+              "fm-auto-name": "unsafe",
+              "fm-filematch-comma": "unsafe",
+              "fm-inclusion-case": "safe",
+              "fm-inclusion-typo": "unsafe",
+              "fm-key-case": "safe",
+              "fm-leading-blank": "safe",
+              "fm-move-to-metadata": "unsafe",
+              "fm-quote-glob": "unsafe",
+              "json-format": "safe",
+              "md-blanks-around": "safe",
+              "md-blanks-around-lists": "unsafe",
+              "md-code-style": "unsafe",
+              "md-fence-style": "safe",
+              "md-final-newline": "safe",
+              "md-hard-tabs": "safe",
+              "md-heading-increment": "unsafe",
+              "md-heading-space": "safe",
+              "md-hr-style": "safe",
+              "md-list-indent": "safe",
+              "md-list-space": "safe",
+              "md-ol-prefix": "unsafe",
+              "md-quote-space": "safe",
+              "md-trailing-space": "safe",
+              "md-ul-style": "safe",
+              "skill-name-case": "unsafe"
+            },
+            "unfixable": []
+          }
+        },
+        "forbidden_patterns": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ForbiddenPattern"
+          },
+          "title": "Forbidden Patterns",
+          "type": "array"
+        },
+        "frontmatter": {
+          "$ref": "#/$defs/FrontMatterConfig",
+          "default": {
+            "allowed_extra_keys": [],
+            "knowledge_keys": [
+              "title",
+              "domain",
+              "verified_on",
+              "sources",
+              "relations"
+            ],
+            "metadata_fields": {
+              "owner": {
+                "allowed": [],
+                "enum": [],
+                "list": false,
+                "pattern": "^@?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$",
+                "separator": ",",
+                "type": "string",
+                "warn_when_past": false
+              },
+              "references": {
+                "allowed": [],
+                "enum": [],
+                "list": true,
+                "pattern": "^(https://|#\\[\\[(file|folder):)",
+                "separator": " ",
+                "type": "string",
+                "warn_when_past": false
+              },
+              "review-by": {
+                "allowed": [],
+                "enum": [],
+                "list": false,
+                "pattern": null,
+                "separator": ",",
+                "type": "date",
+                "warn_when_past": true
+              },
+              "status": {
+                "allowed": [],
+                "enum": [
+                  "draft",
+                  "active",
+                  "partial",
+                  "superseded",
+                  "deprecated"
+                ],
+                "list": false,
+                "pattern": null,
+                "separator": ",",
+                "type": "string",
+                "warn_when_past": false
+              },
+              "tags": {
+                "allowed": [],
+                "enum": [],
+                "list": true,
+                "pattern": null,
+                "separator": ",",
+                "type": "string",
+                "warn_when_past": false
+              },
+              "verified-on": {
+                "allowed": [],
+                "enum": [],
+                "list": false,
+                "pattern": null,
+                "separator": ",",
+                "type": "date",
+                "warn_when_past": false
+              },
+              "version": {
+                "allowed": [],
+                "enum": [],
+                "list": false,
+                "pattern": "^\\d+\\.\\d+(\\.\\d+)?$",
+                "separator": ",",
+                "type": "string",
+                "warn_when_past": false
+              }
+            },
+            "metadata_key": "metadata",
+            "metadata_placement": "embedded",
+            "sidecar": ".kiro/steersync.meta.yaml"
+          }
+        },
+        "hook_trigger_min_cli": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Hook Trigger Min Cli",
+          "type": "object"
+        },
+        "kiro_limits": {
+          "$ref": "#/$defs/KiroLimitsConfig",
+          "default": {
+            "agent_file_resources_chars": 100000,
+            "agent_file_resources_max": 32,
+            "file_bytes_skip": 1048576,
+            "file_chars_truncate": 50000,
+            "review_file_bytes": 131072
+          }
+        },
+        "knowledge": {
+          "$ref": "#/$defs/KnowledgeLintConfig",
+          "default": {
+            "frontmatter_chars": 600,
+            "max_age_days": 90,
+            "section_words": 250,
+            "summary_within_lines": 5
+          }
+        },
+        "legacy_agent_keys": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Legacy Agent Keys",
+          "type": "object"
+        },
+        "mcp_registry_mode": {
+          "default": false,
+          "title": "Mcp Registry Mode",
+          "type": "boolean"
+        },
+        "practice_limits": {
+          "$ref": "#/$defs/PracticeLimitsConfig",
+          "default": {
+            "always_file_bytes": 16384,
+            "always_total_bytes": 49152,
+            "auto_description_min_chars": 20,
+            "hook_timeout_max_seconds": 300,
+            "prompt_name_max_chars": 50,
+            "skill_body_max_lines": 500,
+            "skill_description_max_chars": 1024,
+            "skill_name_max_chars": 64
+          }
+        },
+        "practices": {
+          "default": true,
+          "title": "Practices",
+          "type": "boolean"
+        },
+        "pymarkdown": {
+          "$ref": "#/$defs/PyMarkdownConfig",
+          "default": {
+            "disabled_rules": [],
+            "enabled": true,
+            "severity": "warning"
+          }
+        },
+        "require_h1": {
+          "default": true,
+          "title": "Require H1",
+          "type": "boolean"
+        },
+        "review_rule_keys": {
+          "$ref": "#/$defs/ReviewRuleKeysConfig",
+          "default": {
+            "custom_rule": [
+              "id",
+              "rule",
+              "blocking",
+              "file-patterns"
+            ],
+            "default_rule": [
+              "confidence-threshold"
+            ],
+            "file_exclusions": [
+              "use-defaults",
+              "exclude",
+              "include"
+            ],
+            "top": [
+              "default-rule",
+              "custom-rules",
+              "file-exclusions"
+            ]
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/SpecConfig",
+          "default": {
+            "criteria_heading": "(?i)^#+\\s*acceptance criteria",
+            "ears_pattern": "(?i)^(WHEN|IF|WHILE|WHERE|THE)\\b.*\\bSHALL\\b"
+          }
+        },
+        "upgraded_agent_keys": {
+          "default": [
+            "allowedTools",
+            "toolsSettings",
+            "kiroUpgrade"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Upgraded Agent Keys",
+          "type": "array"
+        }
+      },
+      "title": "LintConfig",
+      "type": "object"
+    },
+    "LoggingConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "text",
+          "enum": [
+            "text",
+            "json"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "level": {
+          "default": "INFO",
+          "enum": [
+            "DEBUG",
+            "INFO",
+            "WARNING",
+            "ERROR"
+          ],
+          "title": "Level",
+          "type": "string"
+        }
+      },
+      "title": "LoggingConfig",
+      "type": "object"
+    },
+    "McpConfig": {
+      "additionalProperties": false,
+      "description": "The MCP server and its entry in Kiro's mcp.json.",
+      "properties": {
+        "request_timeout_ms": {
+          "default": 180000,
+          "maximum": 3600000,
+          "minimum": 20000,
+          "title": "Request Timeout Ms",
+          "type": "integer"
+        },
+        "startup_timeout_ms": {
+          "default": 60000,
+          "maximum": 600000,
+          "minimum": 1000,
+          "title": "Startup Timeout Ms",
+          "type": "integer"
+        },
+        "tool_budget_seconds": {
+          "default": 150,
+          "maximum": 3000,
+          "minimum": 10,
+          "title": "Tool Budget Seconds",
+          "type": "integer"
+        },
+        "warm_timeout_seconds": {
+          "default": 300,
+          "maximum": 3600,
+          "minimum": 10,
+          "title": "Warm Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "McpConfig",
+      "type": "object"
+    },
+    "PathsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_dir": {
+          "default": "~/.cache/steersync",
+          "title": "Cache Dir",
+          "type": "string"
+        },
+        "global_lock": {
+          "default": "steersync.lock.json",
+          "title": "Global Lock",
+          "type": "string"
+        }
+      },
+      "title": "PathsConfig",
+      "type": "object"
+    },
+    "PracticeLimitsConfig": {
+      "additionalProperties": false,
+      "description": "Thresholds behind the best practice warnings (see docs/validation.md).",
+      "properties": {
+        "always_file_bytes": {
+          "default": 16384,
+          "minimum": 1024,
+          "title": "Always File Bytes",
+          "type": "integer"
+        },
+        "always_total_bytes": {
+          "default": 49152,
+          "minimum": 1024,
+          "title": "Always Total Bytes",
+          "type": "integer"
+        },
+        "auto_description_min_chars": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Auto Description Min Chars",
+          "type": "integer"
+        },
+        "hook_timeout_max_seconds": {
+          "default": 300,
+          "minimum": 1,
+          "title": "Hook Timeout Max Seconds",
+          "type": "integer"
+        },
+        "prompt_name_max_chars": {
+          "default": 50,
+          "minimum": 1,
+          "title": "Prompt Name Max Chars",
+          "type": "integer"
+        },
+        "skill_body_max_lines": {
+          "default": 500,
+          "minimum": 1,
+          "title": "Skill Body Max Lines",
+          "type": "integer"
+        },
+        "skill_description_max_chars": {
+          "default": 1024,
+          "minimum": 1,
+          "title": "Skill Description Max Chars",
+          "type": "integer"
+        },
+        "skill_name_max_chars": {
+          "default": 64,
+          "minimum": 1,
+          "title": "Skill Name Max Chars",
+          "type": "integer"
+        }
+      },
+      "title": "PracticeLimitsConfig",
+      "type": "object"
+    },
+    "ProgressWeights": {
+      "additionalProperties": false,
+      "description": "How much of a run each phase is; the key order is the order the phases run in.",
+      "properties": {
+        "pull": {
+          "additionalProperties": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "type": "number"
+          },
+          "default": {
+            "apply": 40,
+            "refresh": 60
+          },
+          "propertyNames": {
+            "enum": [
+              "lint",
+              "refresh",
+              "commit",
+              "transfer",
+              "merge-request",
+              "apply"
+            ]
+          },
+          "title": "Pull",
+          "type": "object"
+        },
+        "push": {
+          "additionalProperties": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "type": "number"
+          },
+          "default": {
+            "commit": 5,
+            "lint": 5,
+            "merge-request": 20,
+            "refresh": 15,
+            "transfer": 55
+          },
+          "propertyNames": {
+            "enum": [
+              "lint",
+              "refresh",
+              "commit",
+              "transfer",
+              "merge-request",
+              "apply"
+            ]
+          },
+          "title": "Push",
+          "type": "object"
+        }
+      },
+      "title": "ProgressWeights",
+      "type": "object"
+    },
+    "PyMarkdownConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "disabled_rules": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Disabled Rules",
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "severity": {
+          "default": "warning",
+          "enum": [
+            "error",
+            "warning"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "title": "PyMarkdownConfig",
+      "type": "object"
+    },
+    "RemoteConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_local": {
+          "default": false,
+          "title": "Allow Local",
+          "type": "boolean"
+        },
+        "allowed_hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Hosts",
+          "type": "array"
+        },
+        "default_branch": {
+          "default": "main",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Default Branch",
+          "type": "string"
+        },
+        "global_dir": {
+          "default": "global",
+          "minLength": 1,
+          "title": "Global Dir",
+          "type": "string"
+        },
+        "projects_dir": {
+          "default": "projects",
+          "minLength": 1,
+          "title": "Projects Dir",
+          "type": "string"
+        },
+        "push_options": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Push Options",
+          "type": "array"
+        },
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "title": "RemoteConfig",
+      "type": "object"
+    },
+    "ReviewRuleKeysConfig": {
+      "additionalProperties": false,
+      "description": "Keys of REVIEW_RULES.yaml (README of kirodotdev/kiro-reviewer-action).",
+      "properties": {
+        "custom_rule": {
+          "default": [
+            "id",
+            "rule",
+            "blocking",
+            "file-patterns"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Custom Rule",
+          "type": "array"
+        },
+        "default_rule": {
+          "default": [
+            "confidence-threshold"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Default Rule",
+          "type": "array"
+        },
+        "file_exclusions": {
+          "default": [
+            "use-defaults",
+            "exclude",
+            "include"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "File Exclusions",
+          "type": "array"
+        },
+        "top": {
+          "default": [
+            "default-rule",
+            "custom-rules",
+            "file-exclusions"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Top",
+          "type": "array"
+        }
+      },
+      "title": "ReviewRuleKeysConfig",
+      "type": "object"
+    },
+    "SetupConfig": {
+      "additionalProperties": false,
+      "description": "Selections setup remembers; written by setup itself, never secrets.",
+      "properties": {
+        "last": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Last",
+          "type": "array"
+        },
+        "profiles": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default": {},
+          "title": "Profiles",
+          "type": "object"
+        }
+      },
+      "title": "SetupConfig",
+      "type": "object"
+    },
+    "SpecConfig": {
+      "additionalProperties": false,
+      "description": "spec-ears: acceptance criteria in EARS form (WHEN/IF/WHILE/WHERE ... SHALL).",
+      "properties": {
+        "criteria_heading": {
+          "default": "(?i)^#+\\s*acceptance criteria",
+          "title": "Criteria Heading",
+          "type": "string"
+        },
+        "ears_pattern": {
+          "default": "(?i)^(WHEN|IF|WHILE|WHERE|THE)\\b.*\\bSHALL\\b",
+          "title": "Ears Pattern",
+          "type": "string"
+        }
+      },
+      "title": "SpecConfig",
+      "type": "object"
+    },
+    "SyncConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "lock_timeout_seconds": {
+          "default": 120,
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Lock Timeout Seconds",
+          "type": "integer"
+        },
+        "max_files": {
+          "default": 1000,
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Max Files",
+          "type": "integer"
+        },
+        "max_total_bytes": {
+          "default": 10485760,
+          "maximum": 1073741824,
+          "minimum": 1024,
+          "title": "Max Total Bytes",
+          "type": "integer"
+        },
+        "offline_fallback": {
+          "default": true,
+          "title": "Offline Fallback",
+          "type": "boolean"
+        },
+        "prune": {
+          "default": true,
+          "title": "Prune",
+          "type": "boolean"
+        },
+        "strict_pull": {
+          "default": false,
+          "title": "Strict Pull",
+          "type": "boolean"
+        }
+      },
+      "title": "SyncConfig",
+      "type": "object"
+    },
+    "UiConfig": {
+      "additionalProperties": false,
+      "description": "The terminal interface.",
+      "properties": {
+        "mode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "tui",
+            "plain"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/UiProgressConfig",
+          "default": {
+            "expected_seconds": {
+              "apply": 1.0,
+              "commit": 1.0,
+              "lint": 1.0,
+              "merge-request": 2.0,
+              "refresh": 3.0,
+              "transfer": 5.0
+            },
+            "learn": true,
+            "weights": {
+              "pull": {
+                "apply": 40.0,
+                "refresh": 60.0
+              },
+              "push": {
+                "commit": 5.0,
+                "lint": 5.0,
+                "merge-request": 20.0,
+                "refresh": 15.0,
+                "transfer": 55.0
+              }
+            }
+          }
+        },
+        "theme": {
+          "default": "textual-dark",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Theme",
+          "type": "string"
+        }
+      },
+      "title": "UiConfig",
+      "type": "object"
+    },
+    "UiProgressConfig": {
+      "additionalProperties": false,
+      "description": "Progress bars of push and pull.",
+      "properties": {
+        "expected_seconds": {
+          "additionalProperties": {
+            "exclusiveMinimum": 0,
+            "maximum": 86400,
+            "type": "number"
+          },
+          "default": {
+            "apply": 1,
+            "commit": 1,
+            "lint": 1,
+            "merge-request": 2,
+            "refresh": 3,
+            "transfer": 5
+          },
+          "propertyNames": {
+            "enum": [
+              "lint",
+              "refresh",
+              "commit",
+              "transfer",
+              "merge-request",
+              "apply"
+            ]
+          },
+          "title": "Expected Seconds",
+          "type": "object"
+        },
+        "learn": {
+          "default": true,
+          "title": "Learn",
+          "type": "boolean"
+        },
+        "weights": {
+          "$ref": "#/$defs/ProgressWeights",
+          "default": {
+            "pull": {
+              "apply": 40.0,
+              "refresh": 60.0
+            },
+            "push": {
+              "commit": 5.0,
+              "lint": 5.0,
+              "merge-request": 20.0,
+              "refresh": 15.0,
+              "transfer": 55.0
+            }
+          }
+        }
+      },
+      "title": "UiProgressConfig",
+      "type": "object"
+    },
+    "UpdateConfig": {
+      "additionalProperties": false,
+      "description": "`steersync doctor --check-update`: the only request made to the package index.",
+      "properties": {
+        "index_url": {
+          "default": "https://pypi.org/pypi/steersync/json",
+          "minLength": 9,
+          "title": "Index Url",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 3.0,
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "title": "Timeout Seconds",
+          "type": "number"
+        }
+      },
+      "title": "UpdateConfig",
+      "type": "object"
+    },
+    "UxConfig": {
+      "additionalProperties": false,
+      "description": "How commands that change state ask for approval.",
+      "properties": {
+        "confirm_after_select": {
+          "default": false,
+          "title": "Confirm After Select",
+          "type": "boolean"
+        },
+        "remember_selection": {
+          "default": true,
+          "title": "Remember Selection",
+          "type": "boolean"
+        },
+        "show_undo_hint": {
+          "default": true,
+          "title": "Show Undo Hint",
+          "type": "boolean"
+        }
+      },
+      "title": "UxConfig",
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/SCGIS-Wales/steersync/main/schemas/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Fully validated steersync configuration.",
+  "properties": {
+    "branch": {
+      "$ref": "#/$defs/BranchConfig",
+      "default": {
+        "hash_length": 8,
+        "supersede_own": true,
+        "template": "kiro-config/{project}/{user}-{hash}",
+        "user_from": [
+          "os",
+          "email",
+          "name"
+        ],
+        "warn_existing": true
+      }
+    },
+    "collections": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CollectionConfig"
+      },
+      "default": {},
+      "title": "Collections",
+      "type": "object"
+    },
+    "fleet": {
+      "$ref": "#/$defs/FleetConfig",
+      "default": {
+        "backup_keep_days": 14,
+        "backup_max_bytes": 536870912,
+        "include_global": false,
+        "max_workers": 0,
+        "refresh_max_age_seconds": 300,
+        "scan_max_depth": 4
+      }
+    },
+    "git": {
+      "$ref": "#/$defs/GitConfig",
+      "default": {
+        "binary": "git",
+        "clone_depth": 1,
+        "https_token_auth": false,
+        "probe_timeout_seconds": 15,
+        "retries": 2,
+        "retry_backoff_seconds": 2.0,
+        "retry_max_backoff_seconds": 30.0,
+        "timeout_seconds": 120
+      }
+    },
+    "gitlab": {
+      "$ref": "#/$defs/GitLabConfig",
+      "default": {
+        "api_url": "",
+        "auto_merge_request": true,
+        "labels": [
+          "kiro-config"
+        ],
+        "project": "",
+        "remove_source_branch": true,
+        "retries": 3,
+        "retry_backoff_seconds": 1.0,
+        "retry_max_backoff_seconds": 30.0,
+        "retry_not_found": true,
+        "retry_statuses": [
+          429,
+          502,
+          503,
+          504
+        ],
+        "squash": false,
+        "target_branch": "",
+        "timeout_seconds": 30,
+        "token_env": "GITLAB_TOKEN"
+      }
+    },
+    "hook": {
+      "$ref": "#/$defs/HookConfig",
+      "default": {
+        "max_output_chars": 3000,
+        "strict": false,
+        "timeout_seconds": 60
+      }
+    },
+    "kiro": {
+      "$ref": "#/$defs/KiroConfig",
+      "default": {
+        "min_cli_version": "3.1.0",
+        "min_ide_version": "1.4.86",
+        "verified_cli_version": "3.8.1"
+      }
+    },
+    "lint": {
+      "$ref": "#/$defs/LintConfig",
+      "default": {
+        "agent_fields": [
+          "name",
+          "description",
+          "prompt",
+          "model",
+          "tools",
+          "excludedTools",
+          "permissions",
+          "resources",
+          "mcpServers",
+          "hooks",
+          "includeMcpJson",
+          "includePowers",
+          "welcomeMessage"
+        ],
+        "budgets": {
+          "always_chars": 49152,
+          "chars_per_token": 4,
+          "dup_rule_min_chars": 24,
+          "skill_lines": 500,
+          "skill_tokens": 5000
+        },
+        "fail_level": "error",
+        "file_reference_check": true,
+        "fix": {
+          "engine": "pymarkdown",
+          "extend_safe_fixes": [],
+          "extend_unsafe_fixes": [],
+          "max_passes": 100,
+          "require_clean_git": true,
+          "safety": {
+            "file-bom": "safe",
+            "file-eol": "safe",
+            "fm-auto-name": "unsafe",
+            "fm-filematch-comma": "unsafe",
+            "fm-inclusion-case": "safe",
+            "fm-inclusion-typo": "unsafe",
+            "fm-key-case": "safe",
+            "fm-leading-blank": "safe",
+            "fm-move-to-metadata": "unsafe",
+            "fm-quote-glob": "unsafe",
+            "json-format": "safe",
+            "md-blanks-around": "safe",
+            "md-blanks-around-lists": "unsafe",
+            "md-code-style": "unsafe",
+            "md-fence-style": "safe",
+            "md-final-newline": "safe",
+            "md-hard-tabs": "safe",
+            "md-heading-increment": "unsafe",
+            "md-heading-space": "safe",
+            "md-hr-style": "safe",
+            "md-list-indent": "safe",
+            "md-list-space": "safe",
+            "md-ol-prefix": "unsafe",
+            "md-quote-space": "safe",
+            "md-trailing-space": "safe",
+            "md-ul-style": "safe",
+            "skill-name-case": "unsafe"
+          },
+          "unfixable": []
+        },
+        "forbidden_patterns": [],
+        "frontmatter": {
+          "allowed_extra_keys": [],
+          "knowledge_keys": [
+            "title",
+            "domain",
+            "verified_on",
+            "sources",
+            "relations"
+          ],
+          "metadata_fields": {
+            "owner": {
+              "allowed": [],
+              "enum": [],
+              "list": false,
+              "pattern": "^@?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$",
+              "separator": ",",
+              "type": "string",
+              "warn_when_past": false
+            },
+            "references": {
+              "allowed": [],
+              "enum": [],
+              "list": true,
+              "pattern": "^(https://|#\\[\\[(file|folder):)",
+              "separator": " ",
+              "type": "string",
+              "warn_when_past": false
+            },
+            "review-by": {
+              "allowed": [],
+              "enum": [],
+              "list": false,
+              "pattern": null,
+              "separator": ",",
+              "type": "date",
+              "warn_when_past": true
+            },
+            "status": {
+              "allowed": [],
+              "enum": [
+                "draft",
+                "active",
+                "partial",
+                "superseded",
+                "deprecated"
+              ],
+              "list": false,
+              "pattern": null,
+              "separator": ",",
+              "type": "string",
+              "warn_when_past": false
+            },
+            "tags": {
+              "allowed": [],
+              "enum": [],
+              "list": true,
+              "pattern": null,
+              "separator": ",",
+              "type": "string",
+              "warn_when_past": false
+            },
+            "verified-on": {
+              "allowed": [],
+              "enum": [],
+              "list": false,
+              "pattern": null,
+              "separator": ",",
+              "type": "date",
+              "warn_when_past": false
+            },
+            "version": {
+              "allowed": [],
+              "enum": [],
+              "list": false,
+              "pattern": "^\\d+\\.\\d+(\\.\\d+)?$",
+              "separator": ",",
+              "type": "string",
+              "warn_when_past": false
+            }
+          },
+          "metadata_key": "metadata",
+          "metadata_placement": "embedded",
+          "sidecar": ".kiro/steersync.meta.yaml"
+        },
+        "hook_trigger_min_cli": {
+          "PermissionRequest": "3.4.0",
+          "PostCompact": "3.1.0",
+          "PreCompact": "3.1.0",
+          "SubagentStop": "3.6.0"
+        },
+        "kiro_limits": {
+          "agent_file_resources_chars": 100000,
+          "agent_file_resources_max": 32,
+          "file_bytes_skip": 1048576,
+          "file_chars_truncate": 50000,
+          "review_file_bytes": 131072
+        },
+        "knowledge": {
+          "frontmatter_chars": 600,
+          "max_age_days": 90,
+          "section_words": 250,
+          "summary_within_lines": 5
+        },
+        "legacy_agent_keys": {
+          "allowedTools": "permissions",
+          "keyboardShortcut": "nothing (removed in V3)",
+          "toolAliases": "tools and excludedTools",
+          "toolsSettings": "permissions"
+        },
+        "mcp_registry_mode": false,
+        "practice_limits": {
+          "always_file_bytes": 16384,
+          "always_total_bytes": 49152,
+          "auto_description_min_chars": 20,
+          "hook_timeout_max_seconds": 300,
+          "prompt_name_max_chars": 50,
+          "skill_body_max_lines": 500,
+          "skill_description_max_chars": 1024,
+          "skill_name_max_chars": 64
+        },
+        "practices": true,
+        "pymarkdown": {
+          "disabled_rules": [],
+          "enabled": true,
+          "severity": "warning"
+        },
+        "require_h1": true,
+        "review_rule_keys": {
+          "custom_rule": [
+            "id",
+            "rule",
+            "blocking",
+            "file-patterns"
+          ],
+          "default_rule": [
+            "confidence-threshold"
+          ],
+          "file_exclusions": [
+            "use-defaults",
+            "exclude",
+            "include"
+          ],
+          "top": [
+            "default-rule",
+            "custom-rules",
+            "file-exclusions"
+          ]
+        },
+        "spec": {
+          "criteria_heading": "(?i)^#+\\s*acceptance criteria",
+          "ears_pattern": "(?i)^(WHEN|IF|WHILE|WHERE|THE)\\b.*\\bSHALL\\b"
+        },
+        "upgraded_agent_keys": [
+          "allowedTools",
+          "toolsSettings",
+          "kiroUpgrade"
+        ]
+      }
+    },
+    "logging": {
+      "$ref": "#/$defs/LoggingConfig",
+      "default": {
+        "format": "text",
+        "level": "INFO"
+      }
+    },
+    "mcp": {
+      "$ref": "#/$defs/McpConfig",
+      "default": {
+        "request_timeout_ms": 180000,
+        "startup_timeout_ms": 60000,
+        "tool_budget_seconds": 150,
+        "warm_timeout_seconds": 300
+      }
+    },
+    "paths": {
+      "$ref": "#/$defs/PathsConfig",
+      "default": {
+        "cache_dir": "~/.cache/steersync",
+        "global_lock": "steersync.lock.json"
+      }
+    },
+    "remote": {
+      "$ref": "#/$defs/RemoteConfig",
+      "default": {
+        "allow_local": false,
+        "allowed_hosts": [],
+        "default_branch": "main",
+        "global_dir": "global",
+        "projects_dir": "projects",
+        "push_options": [],
+        "url": ""
+      }
+    },
+    "setup": {
+      "$ref": "#/$defs/SetupConfig",
+      "default": {
+        "last": [],
+        "profiles": {}
+      }
+    },
+    "sync": {
+      "$ref": "#/$defs/SyncConfig",
+      "default": {
+        "lock_timeout_seconds": 120,
+        "max_files": 1000,
+        "max_total_bytes": 10485760,
+        "offline_fallback": true,
+        "prune": true,
+        "strict_pull": false
+      }
+    },
+    "ui": {
+      "$ref": "#/$defs/UiConfig",
+      "default": {
+        "mode": "auto",
+        "progress": {
+          "expected_seconds": {
+            "apply": 1.0,
+            "commit": 1.0,
+            "lint": 1.0,
+            "merge-request": 2.0,
+            "refresh": 3.0,
+            "transfer": 5.0
+          },
+          "learn": true,
+          "weights": {
+            "pull": {
+              "apply": 40.0,
+              "refresh": 60.0
+            },
+            "push": {
+              "commit": 5.0,
+              "lint": 5.0,
+              "merge-request": 20.0,
+              "refresh": 15.0,
+              "transfer": 55.0
+            }
+          }
+        },
+        "theme": "textual-dark"
+      }
+    },
+    "update": {
+      "$ref": "#/$defs/UpdateConfig",
+      "default": {
+        "index_url": "https://pypi.org/pypi/steersync/json",
+        "timeout_seconds": 3.0
+      }
+    },
+    "ux": {
+      "$ref": "#/$defs/UxConfig",
+      "default": {
+        "confirm_after_select": false,
+        "remember_selection": true,
+        "show_undo_hint": true
+      }
+    }
+  },
+  "title": "steersync configuration",
+  "type": "object"
+}

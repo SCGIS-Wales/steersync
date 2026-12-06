@@ -301,6 +301,9 @@ class LintConfig(_Strict):
     knowledge: KnowledgeLintConfig = KnowledgeLintConfig()
     # Findings at or above this severity make lint exit 4.
     fail_level: Literal["error", "warning", "info"] = "error"
+    # Machines governed by a Kiro MCP registry run only mcp.json servers declared
+    # {"type": "registry"}; report the others (mcp-registry-mode, info).
+    mcp_registry_mode: bool = False
     fix: FixConfig = FixConfig()
     agent_fields: tuple[str, ...] = _V3_AGENT_FIELDS
     legacy_agent_keys: dict[str, str] = Field(default_factory=lambda: dict(_LEGACY_AGENT_KEYS))
@@ -857,9 +860,35 @@ class Config(_Strict):
         return {name: enabled[name] for name in dict.fromkeys(names)}
 
 
+# Editors with the YAML language server validate and complete configuration files that
+# start with this line; the schema is committed at schemas/config.schema.json.
+CONFIG_SCHEMA_URL = (
+    "https://raw.githubusercontent.com/SCGIS-Wales/steersync/main/schemas/config.schema.json"
+)
+CONFIG_SCHEMA_HEADER = f"# yaml-language-server: $schema={CONFIG_SCHEMA_URL}\n"
+
+
 def default_config_text() -> str:
-    """Return the packaged default configuration as YAML text."""
-    return resources.files("steersync.resources").joinpath("default_config.yaml").read_text("utf-8")
+    """Return the packaged default configuration as YAML text, with the schema header."""
+    packaged = resources.files("steersync.resources").joinpath("default_config.yaml")
+    return CONFIG_SCHEMA_HEADER + packaged.read_text("utf-8")
+
+
+def config_json_schema() -> dict[str, object]:
+    """The JSON Schema of a configuration file (``steersync schema export --kind config``).
+
+    Every key is optional: a file is deep merged over the packaged defaults.
+    """
+    schema = Config.model_json_schema(by_alias=True)
+    properties = dict(schema.get("properties") or {})
+    properties.pop("source_file", None)  # set by the loader, never written in a file
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": CONFIG_SCHEMA_URL,
+        **schema,
+        "title": "steersync configuration",
+        "properties": properties,
+    }
 
 
 def _load_yaml(text: str, origin: str) -> dict[str, Any]:

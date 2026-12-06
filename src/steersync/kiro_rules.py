@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Literal, NamedTuple, Protocol
 
-Severity = Literal["error", "warning"]
+Severity = Literal["error", "warning", "info"]
 
 
 class Issue(NamedTuple):
@@ -498,8 +498,12 @@ def _literal_secret(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip()) and not _PLACEHOLDER_RE.search(value)
 
 
-def mcp_issues(data: object) -> list[Issue]:
-    """Errors in ``mcp.json`` that would leak secrets or that Kiro rejects."""
+def mcp_issues(data: object, *, registry_mode: bool = False) -> list[Issue]:
+    """Errors in ``mcp.json`` that would leak secrets or that Kiro rejects.
+
+    ``registry_mode`` adds ``mcp-registry-mode`` (info): on machines governed by a Kiro MCP
+    registry only servers declared ``{"type": "registry"}`` run.
+    """
     servers = data.get("mcpServers") if isinstance(data, Mapping) else None
     if not isinstance(servers, Mapping):
         return []
@@ -508,6 +512,15 @@ def mcp_issues(data: object) -> list[Issue]:
         if not isinstance(spec, Mapping):
             continue
         label = f"mcpServers.{name}"
+        if registry_mode and spec.get("type") != "registry":
+            issues.append(
+                Issue(
+                    "mcp-registry-mode",
+                    "info",
+                    f"{label}: on machines governed by a Kiro MCP registry only servers "
+                    'declared {"type": "registry"} run; this one will be hidden',
+                )
+            )
         for section in ("env", "headers"):
             values = spec.get(section)
             if not isinstance(values, Mapping):
