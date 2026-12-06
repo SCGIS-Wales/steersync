@@ -183,6 +183,27 @@ def test_api_errors_are_reported(config: Config, opener: FakeOpener) -> None:
         gitlab.create_merge_request(client, config, source_branch="b", title="t")
 
 
+def test_close_merge_request_leaves_a_note_then_closes(config: Config, opener: FakeOpener) -> None:
+    client = gitlab.resolve_client(config, {"GITLAB_TOKEN": "t"}, CENTRAL)
+    opener.answers.extend([{"id": 1}, {"iid": 3, "state": "closed"}])
+    gitlab.close_merge_request(client, 3, "Superseded by kiro-config/acme/api/jdoe-0a1b2c3d")
+    note, close = opener.requests
+    assert note.get_method() == "POST"
+    assert note.full_url.endswith("/projects/platform%2Fkiro-config/merge_requests/3/notes")
+    assert json.loads(note.data or b"") == {  # type: ignore[arg-type]
+        "body": "Superseded by kiro-config/acme/api/jdoe-0a1b2c3d"
+    }
+    assert close.get_method() == "PUT"
+    assert close.full_url.endswith("/merge_requests/3")
+    assert json.loads(close.data or b"") == {"state_event": "close"}  # type: ignore[arg-type]
+
+
+def test_close_merge_request_reports_refusal(config: Config) -> None:
+    client, _, _ = scripted(config, [{"id": 1}, http_error(403)])
+    with pytest.raises(GitLabError, match="HTTP 403"):
+        gitlab.close_merge_request(client, 3, "note")
+
+
 def test_invalid_json_is_reported(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
     client = gitlab.resolve_client(config, {"GITLAB_TOKEN": "t"}, CENTRAL)
     monkeypatch.setattr(

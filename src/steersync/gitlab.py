@@ -368,6 +368,12 @@ def create_merge_request(
     return _merge_request(payload)
 
 
+def close_merge_request(client: GitLabClient, iid: int, note: str) -> None:
+    """Leave ``note`` on merge request ``iid``, then close it."""
+    _request(client, "POST", f"merge_requests/{iid}/notes", body={"body": note})
+    _request(client, "PUT", f"merge_requests/{iid}", body={"state_event": "close"})
+
+
 def ensure_merge_request(
     client: GitLabClient,
     config: Config,

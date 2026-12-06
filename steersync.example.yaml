@@ -30,6 +30,7 @@ branch:
   hash_length: 8
   user_from: [os, email, name]  # operating system user first, then git email, then git name
   warn_existing: true           # list other unmerged proposals for the project before pushing
+  supersede_own: true           # a new push deletes your own earlier proposals for the project
 
 gitlab:
   token_env: GITLAB_TOKEN       # the token itself is never written to a file

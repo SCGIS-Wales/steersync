@@ -1114,6 +1114,39 @@ def push_branch(
     raise GitError(msg)
 
 
+def delete_remote_branch(
+    config: Config,
+    repo: Path,
+    *,
+    url: str,
+    branch: str,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Delete ``refs/heads/<branch>`` on ``url``; a branch that is already gone is fine.
+
+    ``repo`` is any local repository (git push needs one to run in), normally the cache.
+    """
+    result = run_git(
+        config,
+        ["push", "--quiet", "--no-verify", "--", url, f":refs/heads/{branch}"],
+        cwd=repo,
+        env=env,
+        check=False,
+        retries=config.git.retries,
+    )
+    if result.returncode == 0 or "remote ref does not exist" in result.stderr:
+        return
+    detail = _explain(
+        config,
+        without_advice(result.stderr) or result.stdout.strip(),
+        result.stderr,
+        url,
+        token_auth=bool(token_auth_config(config, os.environ if env is None else env)),
+    )
+    msg = f"git push failed ({result.returncode}): {detail}"
+    raise GitError(msg)
+
+
 def parse_pre_push_stdin(text: str) -> list[PrePushRef]:
     """Parse the ref lines git feeds a pre-push hook on stdin."""
     refs: list[PrePushRef] = []
