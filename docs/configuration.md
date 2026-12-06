@@ -191,3 +191,30 @@ next pull:
 Kiro metadata is never written into steering front matter; all tool state lives in the lock
 file, so documents stay exactly as authored. Pulling a subset of collections leaves the lock
 entries of the others untouched.
+
+## Less common settings
+
+Every key, with its default, is in
+[`steersync.example.yaml`](https://github.com/SCGIS-Wales/steersync/blob/main/steersync.example.yaml)
+and `steersync config default`. These are rarely changed:
+
+| Key | Default | What it does |
+|---|---|---|
+| `remote.global_dir`, `remote.projects_dir` | `global`, `projects` | Top level directories of the central repository for `~/.kiro` content and per project content. |
+| `remote.allow_local` | `false` | Accept a local path or `file://` URL as the central repository (tests and demos). |
+| `git.clone_depth` | `1` | Depth of the cache clone of the central repository. |
+| `paths.global_lock` | `steersync.lock.json` | Name of the sync record kept in the Kiro home for `~/.kiro` content. |
+| `sync.strict_pull` | `false` | Refuse to pull central content that has lint errors, as `steersync pull --strict` does. |
+| `gitlab.auto_merge_request` | `true` | Ask GitLab to open a merge request with push options on every push. |
+| `gitlab.remove_source_branch`, `gitlab.squash` | `true`, `false` | Merge request options sent with the push. |
+| `lint.require_h1` | `true` | Steering files need a level one heading. |
+| `lint.file_reference_check` | `true` | Check that `#[[file:...]]` references point at existing files. |
+| `lint.pymarkdown.disabled_rules` | `[]` | PyMarkdown rule ids to leave out, such as `MD013`. |
+| `lint.practice_limits.*` | | Thresholds of the best practice warnings: size of always included steering (`always_file_bytes` 16384, `always_total_bytes` 49152), `auto_description_min_chars` 20, skill name and description lengths (64, 1024), `skill_body_max_lines` 500, `hook_timeout_max_seconds` 300, `prompt_name_max_chars` 50. |
+| `lint.kiro_limits.*` | | Limits Kiro itself enforces: `agent_file_resources_max` 32, `agent_file_resources_chars` 100000, `file_bytes_skip` 1048576 (Kiro skips larger files). |
+| `lint.frontmatter.metadata_key`, `lint.frontmatter.knowledge_keys` | `metadata`, `title domain verified_on sources relations` | Where organisational front matter goes, and the knowledge keys allowed in steering. |
+| `lint.budgets.chars_per_token`, `lint.budgets.dup_rule_min_chars` | `4`, `24` | Token estimate for context budgets, and the shortest rule checked for duplicates. |
+| `lint.fix.max_passes` | `100` | How often `lint --fix` reruns the fixers before it gives up. |
+| `lint.upgraded_agent_keys` | `allowedTools toolsSettings kiroUpgrade` | Keys an agent upgraded by Kiro may still carry. |
+| `lint.review_rule_keys.*` | | Keys allowed in `REVIEW_RULES.yaml` per section. |
+| `ux.confirm_after_select`, `ux.remember_selection`, `ux.show_undo_hint` | `false`, `true`, `true` | Ask again after the checkbox, preselect your last selection, print the undo command after a run. |

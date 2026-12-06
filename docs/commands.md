@@ -29,6 +29,9 @@ Every command, its options and the exit codes.
 | `steersync fleet doctor [--repair] [--json]` | Check the registry, work trees, sync records, cache clones, locks and backups. |
 
 Global options: `--config PATH`, `--log-level`, `--log-format text|json`, `--quiet`.
+`steersync --version` prints the installed version. `pull`, `push`, `status` and `mr` also
+take `--remote-url URL`, the project's own remote, from which the project slug is derived
+(the pre-push hook passes it); without it the slug comes from the repository's `origin`.
 
 ## Exit codes
 
