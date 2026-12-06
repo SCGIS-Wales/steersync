@@ -23,6 +23,7 @@ from steersync import (
     setup_plan,
     sync,
 )
+from steersync import fleet as fleet_core
 from steersync import schema as schema_models
 from steersync import setup as setup_steps
 from steersync.cli_common import (
@@ -36,7 +37,7 @@ from steersync.cli_common import (
     _print_lint,
     _workspace_root,
 )
-from steersync.cli_fleet import fleet
+from steersync.cli_fleet import EXIT_PARTIAL, fleet, global_option, wants_global
 from steersync.cli_options import plan_options
 from steersync.cli_plan import interaction_from, run_plan
 from steersync.config import (
@@ -374,10 +375,20 @@ def _read_stdin() -> str:
         return ""
 
 
+OUTSIDE_A_REPOSITORY = (
+    "not inside a repository with an origin remote; steersync fleet shows every repository, "
+    "steersync status --global shows ~/.kiro"
+)
+
+
 @main.command()
-@click.option("--remote-url", help="Project remote URL used to derive the project slug.")
+@click.option(
+    "--remote-url", help="Project remote URL used to derive the project slug (with --json)."
+)
 @click.option("--no-lint", is_flag=True, help="Skip lint checks.")
 @collection_option
+@click.option("-v", "--verbose", is_flag=True, help="List the files and proposal branches.")
+@global_option
 @click.option("--json", "as_json", is_flag=True, help="Machine readable output.")
 @click.pass_context
 def status(
@@ -385,11 +396,15 @@ def status(
     remote_url: str | None,
     no_lint: bool,
     collections: tuple[str, ...],
+    verbose: bool,
     as_json: bool,
 ) -> None:
-    """Show how local collections differ from the central repository."""
+    """Summarise how this repository differs from the central repository, and what to do next."""
     config, root = _bootstrap(ctx)
     registry.register(os.environ, root, "command")
+    if not as_json:
+        _status_text(config, root, run_lint=not no_lint, collections=collections, verbose=verbose)
+        return
     try:
         result = sync.status(
             config,
@@ -401,38 +416,65 @@ def status(
     except SteersyncError as exc:
         _fail(exc)
         return
-    if as_json:
-        click.echo(
-            json.dumps(
-                {
-                    "project": result.project,
-                    "remote": gitops.redact_url(result.remote),
-                    "remote_commit": result.remote_commit,
-                    "workspace": _plans_json(result.workspace),
-                    "global": _plans_json(result.global_),
-                    "lint": json.loads(result.lint.to_json()) if result.lint else None,
-                    "proposals": list(result.proposals),
-                },
-                indent=2,
-            )
+    click.echo(
+        json.dumps(
+            {
+                "project": result.project,
+                "remote": gitops.redact_url(result.remote),
+                "remote_commit": result.remote_commit,
+                "workspace": _plans_json(result.workspace),
+                "global": _plans_json(result.global_),
+                "lint": json.loads(result.lint.to_json()) if result.lint else None,
+                "proposals": list(result.proposals),
+            },
+            indent=2,
         )
+    )
+
+
+def _status_text(
+    config: Config,
+    root: Path | None,
+    *,
+    run_lint: bool,
+    collections: tuple[str, ...],
+    verbose: bool,
+) -> None:
+    """The summary of ``steersync status``: one table per repository and the next step."""
+    include_global = wants_global()
+    if include_global is None:
+        include_global = config.fleet.include_global
+    if root is None and not include_global:
+        click.echo(OUTSIDE_A_REPOSITORY)
         return
-    click.echo(f"central: {gitops.redact_url(result.remote)} @ {(result.remote_commit or '')[:12]}")
-    if result.workspace is not None:
-        for name, plan in result.workspace.items():
-            if not _is_blank(plan):
-                for line in _plan_lines(f"workspace/{name} -> {result.project}", plan):
-                    click.echo(line)
-    else:
-        click.echo("workspace: not in a git repository with an origin remote")
-    for name, plan in result.global_.items():
-        if not _is_blank(plan):
-            for line in _plan_lines(f"global/{name} <- central", plan):
-                click.echo(line)
-    if result.lint is not None:
-        _print_lint(result.lint, as_json=False, quiet=False)
-    if result.proposals:
-        click.echo(f"open proposal branch(es) for {result.project}: {', '.join(result.proposals)}")
+    from rich.console import Console  # noqa: PLC0415 - rich only for this output
+
+    from steersync.status_view import render_status  # noqa: PLC0415
+
+    report = fleet_core.collect(
+        [root] if root is not None else [], os.environ, refresh=True, include_global=include_global
+    )
+    if not report.repositories:
+        click.echo("no central repository configured; run: steersync setup")
+        return
+    console = Console(highlight=False)
+    remotes = {remote.url: remote for remote in report.remotes}
+    shown: set[str] = set()
+    for index, row in enumerate(report.repositories):
+        if collections:
+            files = tuple(f for f in row.files if f.collection in collections)
+            row = row.model_copy(update={"files": files})  # noqa: PLW2901 - narrowed view
+        lint = None
+        if run_lint and root is not None and not row.is_global() and row.state != "missing":
+            selected = config.select_collections(collections or None)
+            lint = _lint_report(config, root, (), collections, None, selected)
+        if index:
+            console.print()
+        remote = None if row.remote in shown else remotes.get(row.remote or "")
+        shown.add(row.remote or "")
+        render_status(row, remote, lint, console, verbose=verbose)
+    if any(row.state == "error" for row in report.repositories):
+        sys.exit(EXIT_PARTIAL)
 
 
 @main.command()

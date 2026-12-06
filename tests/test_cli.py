@@ -127,7 +127,9 @@ def test_pull_push_status_round_trip(
     )
     status = runner.invoke(main, ["status"])
     assert status.exit_code == 0
-    assert "+ api.md" in status.output
+    assert "+1 ~0 -0" in status.output
+    assert status.output.rstrip().endswith("Next: steersync push")
+    assert "+ api.md" not in status.output
     status_json = runner.invoke(main, ["status", "--json", "--no-lint"])
     assert json.loads(status_json.output)["workspace"]["steering"]["add"] == ["api.md"]
     push = runner.invoke(main, ["push"])
@@ -171,6 +173,56 @@ def test_other_proposals_are_one_line(runner: CliRunner, in_project: Path) -> No
     assert "kiro-config/" not in result.stderr
 
 
+def test_status_is_a_summary(fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(fleet_env["ahead"])
+    result = CliRunner().invoke(main, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "+1 ~0 -0" in result.output
+    assert "new.md" not in result.output
+    assert "local only" not in result.output
+    assert result.output.rstrip().endswith("Next: steersync push")
+    assert len(result.output.splitlines()) <= 12
+
+
+def test_status_verbose_lists_files(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["ahead"])
+    assert "new.md" in CliRunner().invoke(main, ["status", "-v"]).output
+
+
+def test_status_counts_proposals_and_lists_them_verbose(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(fleet_env["proposed"])
+    result = CliRunner().invoke(main, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "1 open proposal " in result.output
+    assert "kiro-config/" not in result.output
+    assert result.output.rstrip().endswith("Next: get the merge request reviewed")
+    assert "kiro-config/acme/proposed/" in CliRunner().invoke(main, ["status", "-v"]).output
+
+
+def test_status_outside_a_repository_points_to_fleet(
+    fleet_env: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["status"])
+    assert result.exit_code == 0
+    assert "steersync fleet" in result.output
+    assert len(result.output.splitlines()) == 1
+
+
+def test_status_global_outside_a_repository(
+    fleet_env: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["status", "--global"])
+    assert result.exit_code == 0, result.output
+    assert "global   ~/.kiro" in result.output
+    assert "Next: " in result.output
+
+
 def test_pull_conflict_message(
     runner: CliRunner, in_project: Path, central: Path, central_commit: CentralCommit
 ) -> None:
@@ -191,7 +243,10 @@ def test_pull_failure_exit_code(
     monkeypatch.setenv("STEERSYNC_REMOTE", str(in_project.parent / "missing.git"))
     result = runner.invoke(main, ["pull"])
     assert result.exit_code == 3
-    assert runner.invoke(main, ["status"]).exit_code == 3
+    assert runner.invoke(main, ["status", "--json"]).exit_code == 3
+    status = runner.invoke(main, ["status"])
+    assert status.exit_code == 5  # an error row, as in steersync fleet status
+    assert status.output.rstrip().endswith("Next: steersync doctor")
 
 
 def test_push_from_hook_never_blocks(

@@ -53,7 +53,7 @@ opened through git push options.
 ```bash
 steersync doctor     # look for "project slug: acme/svc", taken from the origin URL
 steersync lint       # errors need fixing; only a possible secret blocks a push
-steersync status     # what would be proposed: one "+" line per file
+steersync status     # a summary per collection and the next step; -v lists the files
 ```
 
 The project slug decides where the project lives centrally (`projects/acme/svc/`). It comes

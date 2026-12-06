@@ -148,13 +148,14 @@ ones keep their meaning):
      "push": {"add": 0, "update": 0, "delete": 0},
      "pull": {"add": 0, "update": 0, "delete": 0},
      "conflicts": ["steering/rules.md"], "proposal": null, "merge_request": null,
-     "offline": false, "error": null}
+     "offline": false, "error": null, "proposals": []}
   ]
 }
 ```
 
 Remote URLs are shown with any credentials removed. `--state STATE` (repeatable) filters the
-rows. The exit code is 5 when any row is `error`.
+rows. `proposals` lists every open proposal branch of the project on the central
+repository. The exit code is 5 when any row is `error`.
 
 The MCP server offers the same report as the read only `fleet_status` tool, so Kiro can
 answer "which of my repositories have unpushed Kiro changes?".
