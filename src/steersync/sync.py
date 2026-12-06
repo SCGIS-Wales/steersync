@@ -16,9 +16,16 @@ from pathlib import Path
 from typing import Literal, NamedTuple, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
 
-from steersync import backups, gitlab, gitops, paths, progress, proposal
+from steersync import backups, central_meta, gitlab, gitops, paths, progress, proposal
 from steersync.config import CollectionConfig, Config, remote_host, validate_remote_url
-from steersync.errors import ConfigError, GitError, GitLabError, LintError, SyncConflictError
+from steersync.errors import (
+    ClientTooOldError,
+    ConfigError,
+    GitError,
+    GitLabError,
+    LintError,
+    SyncConflictError,
+)
 from steersync.lint import LintReport, lint_snapshot, merge_reports, prefix_report
 from steersync.locking import exclusive_lock
 from steersync.progress import OnTick, Tick
@@ -34,11 +41,15 @@ from steersync.steering import (
     executable_paths,
     lock_collections,
     plan_changes,
+    planned_entry,
     read_lock,
+    recover_journal,
+    remove_journal,
     replace_directory_contents,
     snapshot_digest,
     snapshot_directory,
     snapshot_hashes,
+    write_journal,
     write_lock,
 )
 
@@ -137,6 +148,8 @@ class PullResult(NamedTuple):
     offline: bool = False
     # Backups taken before a forced pull replaced or deleted local files.
     backups: tuple[str, ...] = ()
+    # Set when the central repository needs a newer steersync (pull still applies).
+    upgrade_needed: str | None = None
 
     @property
     def conflicts(self) -> tuple[str, ...]:
@@ -183,6 +196,8 @@ class StatusResult(NamedTuple):
     lint: LintReport | None
     # Proposal branches for this project still on the central remote.
     proposals: tuple[str, ...] = ()
+    # Set when the central repository needs a newer steersync; push would refuse.
+    upgrade_needed: str | None = None
 
 
 class MergeRequestResult(NamedTuple):
@@ -265,6 +280,21 @@ def _refresh_cache(
         gitops.reset_cache_clone(config, cache_dir=cache_dir, env=git_env)
         return cache_dir, gitops.head_commit(config, cache_dir, env=git_env), True
     return cache_dir, gitops.head_commit(config, cache_dir, env=git_env), False
+
+
+_warned_upgrades: set[str] = set()
+
+
+def _upgrade_needed(cache_dir: Path) -> str | None:
+    """Why this steersync is too old for the central repository, or ``None``."""
+    return central_meta.upgrade_needed(central_meta.load_central_meta(cache_dir))
+
+
+def _warn_upgrade_once(problem: str | None) -> None:
+    """Log the upgrade notice once per process (a fleet pull visits many workspaces)."""
+    if problem is not None and problem not in _warned_upgrades:
+        _warned_upgrades.add(problem)
+        log.warning("%s", problem)
 
 
 def _spec(collection: CollectionConfig) -> FileSpec:
@@ -405,6 +435,8 @@ def pull(
         allow_offline=True,
         on_progress=_git_progress(emit, "refresh", "receive", on_tick is not None),
     )
+    upgrade = _upgrade_needed(cache_dir)
+    _warn_upgrade_once(upgrade)
     strict_pull = config.sync.strict_pull if strict is None else strict
     targets: list[_ScopeTarget] = []
     project_slug = "workspace"
@@ -461,11 +493,10 @@ def pull(
                 force=force,
                 dry_run=dry_run,
                 strict_pull=strict_pull,
-                workspace_root=workspace_root if target.scope == "workspace" else None,
             )
         )
     emit(Tick("apply", 1.0, f"applied {sum(r.plan.change_count for r in results)} change(s)"))
-    return PullResult(url, commit, tuple(results), dry_run, offline, taken)
+    return PullResult(url, commit, tuple(results), dry_run, offline, taken, upgrade)
 
 
 def _backup_before_overwrite(
@@ -501,7 +532,6 @@ def _backup_before_overwrite(
             force=True,
             dry_run=True,
             strict_pull=strict_pull,
-            workspace_root=workspace_root if target.scope == "workspace" else None,
         )
         base = (
             workspace_root
@@ -529,6 +559,19 @@ def _backup_before_overwrite(
     return tuple(str(b.directory) for b in taken)
 
 
+def _read_scope_lock(lock_path: Path) -> dict[str, dict[str, str]]:
+    """The scope's last sync record, after finishing the record of an interrupted pull."""
+    recover_journal(lock_path)
+    return lock_collections(read_lock(lock_path))
+
+
+class _PlannedCollection(NamedTuple):
+    result: CollectionResult
+    source: Snapshot
+    source_dir: Path
+    hashes: dict[str, str]
+
+
 def _pull_scope(
     target: _ScopeTarget,
     config: Config,
@@ -539,19 +582,22 @@ def _pull_scope(
     force: bool,
     dry_run: bool,
     strict_pull: bool,
-    workspace_root: Path | None,
 ) -> list[CollectionResult]:
-    """Apply every selected collection of one scope and rewrite the scope's lock once."""
-    lock = read_lock(target.lock_path)
-    next_lock = lock_collections(lock)
-    results: list[CollectionResult] = []
+    """Apply every selected collection of one scope and rewrite the scope's lock once.
+
+    Every collection is planned first. Before the first file changes, a journal of the
+    planned writes and deletes goes next to the lock, and it is removed once the lock is
+    written, so a pull that stops midway is reconciled by the next run.
+    """
+    next_lock = _read_scope_lock(target.lock_path)
+    planned: dict[str, _PlannedCollection] = {}
     for name, collection in selected.items():
         target_dir = target.target_for(collection)
         if target_dir is None:
             continue
         source_dir = paths.central_collection_dir(target.source_base, collection)
         _warn_legacy_layout(target.source_base, collection, source_dir)
-        result, hashes = _apply_collection(
+        planned[name] = _plan_collection(
             target.scope,
             name,
             collection,
@@ -560,18 +606,40 @@ def _pull_scope(
             target_dir,
             next_lock.get(name, {}),
             force=force,
-            dry_run=dry_run,
             strict_pull=strict_pull,
-            workspace_root=workspace_root,
         )
-        next_lock[name] = hashes
-        results.append(result)
-    if results and not dry_run:
-        write_lock(target.lock_path, remote=url, commit=commit, collections=next_lock)
+    if not planned:
+        return []
+    if dry_run:
+        return [item.result for item in planned.values()]
+    entries = {
+        name: planned_entry(item.result.target_dir, item.source, item.result.plan, force=force)
+        for name, item in planned.items()
+    }
+    journaled = any(entry.writes or entry.deletes for entry in entries.values())
+    if journaled:
+        write_journal(target.lock_path, remote=url, commit=commit, collections=entries)
+    results: list[CollectionResult] = []
+    for name, item in planned.items():
+        executable = executable_paths(item.source_dir, item.source)
+        written = tuple(
+            apply_plan(
+                item.result.target_dir,
+                item.source,
+                item.result.plan,
+                force=force,
+                executable=executable,
+            )
+        )
+        next_lock[name] = item.hashes
+        results.append(item.result._replace(written=written))
+    write_lock(target.lock_path, remote=url, commit=commit, collections=next_lock)
+    if journaled:
+        remove_journal(target.lock_path)
     return results
 
 
-def _apply_collection(
+def _plan_collection(
     scope: Scope,
     name: str,
     collection: CollectionConfig,
@@ -581,10 +649,8 @@ def _apply_collection(
     previous: Mapping[str, str],
     *,
     force: bool,
-    dry_run: bool,
     strict_pull: bool,
-    workspace_root: Path | None,
-) -> tuple[CollectionResult, dict[str, str]]:
+) -> _PlannedCollection:
     label = f"{scope}/{name}"
     spec = _spec(collection)
     source = _central_snapshot(config, source_dir, spec)
@@ -606,7 +672,6 @@ def _apply_collection(
             label,
             len(report.warnings),
         )
-    del workspace_root
     local = snapshot_directory(target_dir, spec)
     plan = plan_changes(source, local, previous, prune=config.sync.prune)
     if plan.conflict and not force:
@@ -615,12 +680,10 @@ def _apply_collection(
             label,
             len(plan.conflict),
         )
-    written: tuple[str, ...] = ()
-    if not dry_run:
-        executable = executable_paths(source_dir, source)
-        written = tuple(apply_plan(target_dir, source, plan, force=force, executable=executable))
-    return (
-        CollectionResult(scope, name, target_dir, plan, written, report),
+    return _PlannedCollection(
+        CollectionResult(scope, name, target_dir, plan, (), report),
+        source,
+        source_dir,
         _next_lock(source, plan, previous, force),
     )
 
@@ -803,6 +866,9 @@ def _propose(
         url,
         on_progress=_git_progress(emit, "refresh", "receive", listening),
     )
+    problem = _upgrade_needed(cache_dir)
+    if problem is not None:
+        raise ClientTooOldError(problem)
     central_base = (
         _project_dir(config, cache_dir, project)
         if scope == "workspace"
@@ -1260,8 +1326,9 @@ def status(
     url = _central_url(config)
     selected = config.select_collections(collections)
     cache_dir, commit, _ = _refresh_cache(config, environment, url, allow_offline=True)
+    upgrade = _upgrade_needed(cache_dir)
     global_base = paths.ensure_within(cache_dir, Path(config.remote.global_dir))
-    global_lock = lock_collections(read_lock(paths.global_lock_path(config, environment)))
+    global_lock = _read_scope_lock(paths.global_lock_path(config, environment))
     global_plans: dict[str, ChangePlan] = {}
     for name, collection in selected.items():
         target = paths.global_collection_dir(collection, environment)
@@ -1321,7 +1388,9 @@ def status(
             )
         except GitError as exc:
             log.warning("could not list proposals for %s: %s", project, exc)
-    return StatusResult(project, url, commit, workspace_plans, global_plans, report, proposals)
+    return StatusResult(
+        project, url, commit, workspace_plans, global_plans, report, proposals, upgrade
+    )
 
 
 def raise_on_conflicts(result: PullResult) -> None:
@@ -1341,6 +1410,8 @@ class CentralSnapshot(NamedTuple):
     offline: bool
     age_seconds: float  # since the cache last talked to the remote
     branches: tuple[str, ...]  # proposal branches (template prefix up to {project})
+    # Set when the central repository needs a newer steersync; push would refuse.
+    upgrade_needed: str | None = None
 
 
 class CollectionView(NamedTuple):
@@ -1425,7 +1496,15 @@ def refresh_central(
             )
         except GitError as exc:
             log.warning("could not list proposal branches on %s: %s", gitops.redact_url(url), exc)
-    return CentralSnapshot(url, cache_dir, commit, offline, _cache_age(cache_dir), branches)
+    return CentralSnapshot(
+        url,
+        cache_dir,
+        commit,
+        offline,
+        _cache_age(cache_dir),
+        branches,
+        _upgrade_needed(cache_dir),
+    )
 
 
 def _views(
@@ -1459,7 +1538,7 @@ def compare_workspace(
 ) -> WorkspaceView:
     """Local I/O only: the workspace's collections against an already refreshed cache."""
     selected = config.enabled_collections()
-    lock = lock_collections(read_lock(workspace_lock(config, workspace_root, env)))
+    lock = _read_scope_lock(workspace_lock(config, workspace_root, env))
     views = _views(
         config,
         selected,
@@ -1478,7 +1557,7 @@ def compare_global(
 ) -> WorkspaceView:
     """The ``~/.kiro`` collections against the ``global/`` directory of the cache."""
     selected = config.enabled_collections()
-    lock = lock_collections(read_lock(paths.global_lock_path(config, env)))
+    lock = _read_scope_lock(paths.global_lock_path(config, env))
     views = _views(
         config,
         selected,

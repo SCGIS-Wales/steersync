@@ -15,6 +15,7 @@ from pathlib import Path
 import click
 
 from steersync import backups, fleet, fleet_plan, plan_flow, progress_ui, registry
+from steersync.cli_completion import complete_backups
 from steersync.cli_fleet import _machine_config, global_option, wants_global
 from steersync.cli_fleet import fleet as fleet_group
 from steersync.cli_options import plan_options
@@ -205,7 +206,7 @@ def fleet_pull(
 
 
 @fleet_group.command("restore")
-@click.argument("stamp", required=False)
+@click.argument("stamp", required=False, shell_complete=complete_backups)
 @click.option("--list", "list_only", is_flag=True, help="List the backups.")
 @click.option("--repo", type=click.Path(path_type=Path), help="Only this repository.")
 @click.option("-y", "--yes", is_flag=True, help="Do not ask for confirmation.")

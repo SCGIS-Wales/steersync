@@ -17,6 +17,7 @@ import yaml
 from steersync import gitops
 from steersync.config import (
     CONFIG_FILE_NAMES,
+    CONFIG_SCHEMA_HEADER,
     Config,
     deep_merge,
     default_config_text,
@@ -219,7 +220,7 @@ def write_user_config(path: Path, data: Mapping[str, Any]) -> Path | None:
     if path.is_file():
         backup = path.with_name(path.name + ".bak")
         backup.write_text(path.read_text("utf-8"), encoding="utf-8")
-    header = (
+    header = CONFIG_SCHEMA_HEADER + (
         "# Written by `steersync setup`. Run it again to change the central repository;\n"
         "# `steersync config default` shows every other setting.\n"
     )

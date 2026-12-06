@@ -22,6 +22,18 @@ repository lacks either piece.
 
 ## Kiro integration
 
+**MCP resources and prompts.** Besides its tools, the MCP server publishes read only
+resources, which cost no tool call: `steersync://collections`, `steersync://status`,
+`steersync://rules` and `steersync://effective/{collection}` (add `?cwd=/path/to/project`
+for another project). Three prompts show up as slash commands: `/review-steering <path>`,
+`/create-skill <name> <purpose>` and `/explain-lint-finding <rule-id>`. A failed tool call
+names the error and its exit code, gives the reason and the terminal command that shows or
+fixes it.
+
+**Governed machines.** Where a Kiro MCP registry governs the machines, only `mcp.json`
+servers declared `{"type": "registry"}` run. Set `lint.mcp_registry_mode: true` in the
+central configuration and lint reports every other server (`mcp-registry-mode`, info).
+
 **Session hook (V3).** `steersync setup` creates `~/.kiro/hooks/steersync.json`
 (`steersync init --kiro` or `steersync kiro-hook --write` create `.kiro/hooks/steersync.json`
 in a repository) with a `SessionStart` trigger that runs

@@ -22,6 +22,14 @@ cli_fix.py           `steersync lint --fix` and `--diff`: targets, the unsafe ch
 cli_fleet.py         `steersync fleet` group: the application or the table, registry, status, doctor
 cli_fleet_actions.py fleet push, pull and restore on the command line (one plan, one approval)
 status_view.py       the text of `steersync status`: a summary per collection and the next step
+cli_new.py           `steersync new`, over scaffold.py (templates that pass lint)
+cli_budget.py        `steersync budget`, over context_budget.py (token estimates per file)
+cli_explain.py       `steersync explain`, over rule_docs.py (every rule id, fix id and exit code)
+cli_interop.py       `steersync import` and `export`, over interop.py (Claude, Cursor, Copilot,
+                     AGENTS.md and Kiro power conversions)
+cli_browse.py        `steersync search`, `show` and `why`, over browse.py
+cli_completion.py    `steersync completion` and the completers for collections and backup ids
+support_bundle.py    `steersync doctor --bundle`: the redacted support zip
 interaction.py       decide once per command whether steersync may prompt
 
 Plans (setup, init, fleet push and pull, MCP)
@@ -50,11 +58,14 @@ progress_ui.py       the command line progress bar of push and pull
 budget.py            how long a push can take at worst, and a configuration that fits a limit
 retry.py             one retry policy and loop for git and GitLab, with visible retry events
 locking.py           cross process exclusive lock around each cache clone
+central_meta.py      steersync.central.yaml: central layout format and the minimum client
 
 MCP and Kiro
 mcp_tools.py         the operations behind the MCP tools, returning typed pydantic reports
 mcp_server.py        MCP adapter (needs the mcp extra): structured output, error results,
                      progress, elicitation, a time budget per tool, serial writes per repository
+mcp_resources.py     read only MCP resources (collections, status, rules, effective files)
+                     and the prompts review-steering, create-skill, explain-lint-finding
 hooks.py             pre-push hook installer, Kiro hook and mcp.json renderers
 hook_output.py       keep what a Kiro session hook prints within hook.max_output_chars
 kiro_version.py      the Kiro V3 baseline check (kiro.min_cli_version) and its daily notice
@@ -143,6 +154,14 @@ resources/           the packaged default configuration, templates and fleet.tcs
 - The GitLab API is optional: a missing token, a 4xx or a network failure turns into a note
   on the push result, never a failed push, because push options already asked GitLab to
   open the merge request.
+- Before a pull changes any file it writes a journal of the planned writes and deletes next
+  to the scope's sync record. The next pull or status reconciles the record with it after a
+  crash, so files written before the crash are never mistaken for local edits. A damaged
+  journal is set aside. Each atomic write also fsyncs the directory after the rename.
+- GitLab calls of one run share a retry budget of 20 retries. A 429 without `Retry-After`
+  waits 60 seconds, capped by the configured maximum backoff.
+- `steersync.central.yaml` (`format`, `min_client`) is read after every refresh: an older
+  client pulls with an upgrade notice and refuses to push (exit 10).
 
 ## Sync record (lock file)
 
@@ -211,7 +230,8 @@ of that batch with `gitops.terminate_running`.
 | 7 | Central or local content exceeds `sync.max_files` or `sync.max_total_bytes` |
 | 8 | Timed out waiting for another steersync process using the same cache |
 | 9 | GitLab API error or missing token |
-| 10 | `doctor --kiro --strict`: below the supported Kiro V3 baseline |
+| 10 | `doctor --kiro --strict`: below the supported Kiro V3 baseline; or `min_client` of the central repository is newer than steersync (push only) |
+| 11 | `lint --fix`: a fix failed verification |
 | 130 | Interrupted |
 
 ## Resiliency

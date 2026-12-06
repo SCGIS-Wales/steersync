@@ -13,7 +13,7 @@ import pytest
 from steersync import gitlab
 from steersync.config import Config, load_config
 from steersync.errors import ConfigError, GitLabError
-from steersync.retry import RetryEvent, RetryPolicy
+from steersync.retry import RetryBudget, RetryEvent, RetryPolicy
 
 CENTRAL = "ssh://git@gitlab.example.com/platform/kiro-config.git"
 
@@ -334,3 +334,45 @@ def test_parse_retry_after() -> None:
     assert gitlab.parse_retry_after("Sun, 22 Nov 2026 11:00:00 GMT", now=now) == 0.0
     assert gitlab.parse_retry_after("soon") is None
     assert gitlab.parse_retry_after(None) is None
+
+
+def test_429_without_retry_after_waits_a_minute_capped_by_policy(config: Config) -> None:
+    client, clock, _ = scripted(config, [http_error(429), []])
+    client = client._replace(policy=client.policy._replace(max_delay=120.0))
+    gitlab.open_merge_requests(client)
+    assert clock.slept == [gitlab.RATE_LIMIT_DEFAULT_DELAY]
+    client, clock, _ = scripted(config, [http_error(429), []])
+    client = client._replace(policy=client.policy._replace(max_delay=30.0))
+    gitlab.open_merge_requests(client)
+    assert clock.slept == [30.0]
+
+
+def test_run_retry_budget_is_shared_and_stops_retries(config: Config) -> None:
+    budget = RetryBudget(2)
+    client, _, events = scripted(config, [http_error(503), []])
+    client = client._replace(budget=budget)
+    gitlab.open_merge_requests(client)
+    assert budget.remaining == 1
+    client = client._replace(opener=FakeOpener([http_error(503), http_error(503)]))
+    with pytest.raises(GitLabError, match="retry budget for this run used up"):
+        gitlab.open_merge_requests(client)
+    assert budget.remaining == 0
+    assert len(events) == 2
+
+
+def test_retry_budget_also_caps_merge_request_creation(config: Config) -> None:
+    client, _, _ = scripted(config, [http_error(503)])
+    client = client._replace(budget=RetryBudget(0))
+    with pytest.raises(GitLabError, match="retry budget for this run used up"):
+        gitlab.create_merge_request(client, config, source_branch="b", title="t")
+
+
+def test_resolve_client_gives_each_run_a_budget(config: Config) -> None:
+    client = gitlab.resolve_client(config, {"GITLAB_TOKEN": "t"}, CENTRAL)
+    assert client.budget is not None
+    assert client.budget.remaining == 20
+    shared = RetryBudget(5)
+    assert (
+        gitlab.resolve_client(config, {"GITLAB_TOKEN": "t"}, CENTRAL, budget=shared).budget
+        is shared
+    )

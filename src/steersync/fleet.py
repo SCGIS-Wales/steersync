@@ -136,6 +136,8 @@ class RemoteStatus(BaseModel):
     offline: bool
     cache_age_seconds: float | None
     error: str | None = None
+    # The central repository needs a newer steersync (steersync.central.yaml).
+    upgrade_needed: str | None = None
 
 
 class RepoStatus(BaseModel):
@@ -444,7 +446,11 @@ def collect(
         on_event((redacted, "done", "offline: cached copy" if snapshot.offline else "ok"))
         age = None if snapshot.age_seconds == float("inf") else round(snapshot.age_seconds, 1)
         return RemoteStatus(
-            url=redacted, commit=snapshot.commit, offline=snapshot.offline, cache_age_seconds=age
+            url=redacted,
+            commit=snapshot.commit,
+            offline=snapshot.offline,
+            cache_age_seconds=age,
+            upgrade_needed=snapshot.upgrade_needed,
         ), found
 
     if by_remote:

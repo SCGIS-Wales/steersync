@@ -305,6 +305,8 @@ def settings_findings(doc: SteeringDocument, data: object) -> list[Finding]:
                     Finding(path, "mcp-shape", f"mcpServers.{server} must be an object")
                 )
                 continue
+            if spec.get("type") == "registry":
+                continue  # resolved from the Kiro MCP registry: no command or url here
             if not spec.get("command") and not spec.get("url"):
                 findings.append(
                     Finding(

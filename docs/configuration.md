@@ -208,6 +208,7 @@ and `steersync config default`. These are rarely changed:
 | `gitlab.auto_merge_request` | `true` | Ask GitLab to open a merge request with push options on every push. |
 | `gitlab.remove_source_branch`, `gitlab.squash` | `true`, `false` | Merge request options sent with the push. |
 | `lint.require_h1` | `true` | Steering files need a level one heading. |
+| `lint.mcp_registry_mode` | `false` | Report `mcp.json` servers not declared `{"type": "registry"}` (rule `mcp-registry-mode`, info), for machines governed by a Kiro MCP registry. |
 | `lint.file_reference_check` | `true` | Check that `#[[file:...]]` references point at existing files. |
 | `lint.pymarkdown.disabled_rules` | `[]` | PyMarkdown rule ids to leave out, such as `MD013`. |
 | `lint.practice_limits.*` | | Thresholds of the best practice warnings: size of always included steering (`always_file_bytes` 16384, `always_total_bytes` 49152), `auto_description_min_chars` 20, skill name and description lengths (64, 1024), `skill_body_max_lines` 500, `hook_timeout_max_seconds` 300, `prompt_name_max_chars` 50. |

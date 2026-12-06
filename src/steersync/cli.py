@@ -14,6 +14,7 @@ import click
 from steersync import (
     __version__,
     budget,
+    cli_completion,
     cli_fix,
     gitlab,
     gitops,
@@ -51,6 +52,7 @@ from steersync.config import (
     CollectionConfig,
     Config,
     LintProfile,
+    config_json_schema,
     default_config_text,
     load_config,
     validate_remote_url,
@@ -83,6 +85,7 @@ collection_option = click.option(
     multiple=True,
     metavar="NAME",
     help="Limit to a collection (steering, specs, skills, ...). Repeatable; default is all.",
+    shell_complete=cli_completion.complete_collections,
 )
 
 
@@ -186,6 +189,7 @@ def pull(
                     "commit": result.commit,
                     "dry_run": result.dry_run,
                     "offline": result.offline,
+                    "upgrade_needed": result.upgrade_needed,
                     "scopes": scopes,
                 },
                 indent=2,
@@ -445,10 +449,53 @@ def status(
                 "global": _plans_json(result.global_),
                 "lint": json.loads(result.lint.to_json()) if result.lint else None,
                 "proposals": list(result.proposals),
+                "upgrade_needed": result.upgrade_needed,
+                "merge_requests": _merge_requests_json(
+                    config, root, result.project, result.remote, result.proposals
+                ),
             },
             indent=2,
         )
     )
+
+
+def _merge_requests(
+    config: Config,
+    root: Path | None,
+    project: str | None,
+    remote: str | None,
+    proposals: tuple[str, ...],
+) -> list[gitlab.MergeRequestState] | None:
+    """The merge requests of the proposals, or None without a GitLab token.
+
+    One API request with a single attempt; any failure gives an empty list (logged at debug).
+    """
+    env = os.environ
+    if not project or not remote or not gitlab.token_available(config, env):
+        return None
+    try:
+        client = gitlab.resolve_client(config, env, remote)
+        head = config.branch.template.split("{hash}", 1)[0]
+        # The user's own branches (deleted on merge): only when the name carries the user.
+        prefix = None
+        if "{user}" in head:
+            user = gitops.current_user_id(config, root, env)
+            prefix = head.format(project=project, user=user)
+    except (SteersyncError, KeyError, IndexError, ValueError) as exc:
+        log.debug("merge request states skipped: %s", exc)
+        return []
+    return gitlab.recent_merge_requests(client, proposals, source_prefix=prefix)
+
+
+def _merge_requests_json(
+    config: Config,
+    root: Path | None,
+    project: str | None,
+    remote: str | None,
+    proposals: tuple[str, ...],
+) -> list[dict[str, object]] | None:
+    found = _merge_requests(config, root, project, remote, proposals)
+    return None if found is None else [mr.to_dict() for mr in found]
 
 
 def _status_text(
@@ -495,7 +542,12 @@ def _status_text(
             console.print()
         remote = None if row.remote in shown else remotes.get(row.remote or "")
         shown.add(row.remote or "")
-        render_status(row, remote, lint, console, verbose=verbose)
+        requests = (
+            None
+            if row.is_global()
+            else _merge_requests(config, root, row.project, row.remote, row.proposals)
+        )
+        render_status(row, remote, lint, console, verbose=verbose, merge_requests=requests or ())
     if any(row.state == "error" for row in report.repositories):
         sys.exit(EXIT_PARTIAL)
 
@@ -1146,7 +1198,14 @@ def _kiro_lines(status: kiro_version.KiroStatus) -> list[str]:
 
 @main.group("schema")
 def schema_group() -> None:
-    """JSON Schemas of the Kiro files steersync understands."""
+    """JSON Schemas of the Kiro files steersync understands, and of its own configuration."""
+
+
+SCHEMA_KINDS: tuple[str, ...] = tuple(sorted([*schema_models.KINDS, "config"]))
+
+
+def _schema(kind: str) -> dict[str, object]:
+    return config_json_schema() if kind == "config" else schema_models.json_schema(kind)
 
 
 @schema_group.command("export")
@@ -1154,7 +1213,7 @@ def schema_group() -> None:
     "--kind",
     "kinds",
     multiple=True,
-    type=click.Choice(sorted(schema_models.KINDS)),
+    type=click.Choice(SCHEMA_KINDS),
     help="Which schema (repeatable; default: all).",
 )
 @click.option(
@@ -1164,10 +1223,13 @@ def schema_group() -> None:
     help="Directory to write <kind>.schema.json into (default: print to stdout).",
 )
 def schema_export(kinds: tuple[str, ...], out: Path | None) -> None:
-    """Write the JSON Schema for steering, skill, agent and hook files (by Kiro field name)."""
-    chosen = kinds or tuple(sorted(schema_models.KINDS))
+    """Write the JSON Schema for steering, skill, agent and hook files (by Kiro field name).
+
+    `--kind config` is the schema of steersync's own config.yaml / steersync.yaml.
+    """
+    chosen = kinds or SCHEMA_KINDS
     for kind in chosen:
-        text = json.dumps(schema_models.json_schema(kind), indent=2, sort_keys=True) + "\n"
+        text = json.dumps(_schema(kind), indent=2, sort_keys=True) + "\n"
         if out is None:
             click.echo(text, nl=False)
             continue
@@ -1266,9 +1328,22 @@ def config_collections(ctx: click.Context, as_json: bool) -> None:
     is_flag=True,
     help="Ask the package index (update.index_url) for the newest release.",
 )
+@click.option(
+    "--bundle",
+    is_flag=False,
+    flag_value="",
+    default=None,
+    metavar="[PATH]",
+    help="Write a redacted support zip (default ./steersync-support-<UTC stamp>.zip).",
+)
 @click.pass_context
 def doctor(
-    ctx: click.Context, kiro_only: bool, strict: bool, as_json: bool, check_update: bool
+    ctx: click.Context,
+    kiro_only: bool,
+    strict: bool,
+    as_json: bool,
+    check_update: bool,
+    bundle: str | None,
 ) -> None:
     """Check git, configuration and directories, and the Kiro installation.
 
@@ -1279,9 +1354,15 @@ def doctor(
     The steersync versions Kiro starts (the session hook and the MCP server entry) are
     compared with the installed one. `--check-update` makes the one network request
     doctor ever makes: the newest release from the package index.
+
+    `--bundle [PATH]` writes a zip for a support request instead: the redacted
+    configuration, versions, this output, the Kiro and fleet checks and a correlation id.
     """
     config, root = _bootstrap(ctx)
     env = os.environ
+    if bundle is not None:
+        _write_bundle(ctx, config, root, Path(bundle) if bundle else None)
+        return
     if kiro_only:
         status = _kiro_status(config, root)
         if as_json:
@@ -1338,6 +1419,56 @@ def doctor(
         click.echo(_update_line(config))
 
 
+def _captured(ctx: click.Context, command: click.Command, **params: object) -> str:
+    """What ``command`` prints (stdout and stderr), without letting it end this command."""
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+
+    root_logger = logging.getLogger()
+    handlers, level = list(root_logger.handlers), root_logger.level
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            ctx.invoke(command, **params)
+    except SystemExit as exc:
+        out.write(f"(exit code {exc.code})\n")
+    except Exception as exc:  # the bundle records the failure instead
+        out.write(f"(failed: {type(exc).__name__}: {exc})\n")
+    finally:
+        root_logger.handlers[:] = handlers
+        root_logger.setLevel(level)
+    return out.getvalue()
+
+
+def _write_bundle(ctx: click.Context, config: Config, root: Path | None, path: Path | None) -> None:
+    """``doctor --bundle``: write the support zip and print its path and correlation id."""
+    from steersync import fleet_doctor, support_bundle  # noqa: PLC0415
+
+    doctor_text = _captured(
+        ctx,
+        doctor,
+        kiro_only=False,
+        strict=False,
+        as_json=False,
+        check_update=False,
+        bundle=None,
+    )
+    try:
+        checks = [c._asdict() for c in fleet_doctor.run(os.environ)]
+    except (OSError, SteersyncError) as exc:
+        checks = [{"check": "fleet doctor", "ok": False, "detail": str(exc)}]
+    ident, entries = support_bundle.build(
+        config,
+        os.environ,
+        doctor_text=doctor_text,
+        kiro=_kiro_status(config, root).to_dict(),
+        fleet_checks=checks,
+    )
+    target = support_bundle.write(path or support_bundle.default_path(), entries)
+    click.echo(f"written: {target}")
+    click.echo(f"correlation id: {ident}")
+
+
 def _latest_release(config: Config) -> str:
     """The newest steersync version on the package index (``update.index_url``)."""
     request = urllib.request.Request(  # noqa: S310 - update.index_url is https only
@@ -1390,8 +1521,19 @@ def run() -> None:
 main.add_command(fleet)
 # Registers `fleet push`, `fleet pull` and `fleet restore` on the group (no UI imports).
 import steersync.cli_fleet_actions  # noqa: E402
+from steersync.cli_browse import search_command, show_command, why_command  # noqa: E402
+from steersync.cli_budget import budget as budget_command  # noqa: E402
+from steersync.cli_explain import explain  # noqa: E402
+from steersync.cli_interop import export_command, import_command  # noqa: E402
+from steersync.cli_new import new  # noqa: E402
 
 main.add_command(steersync.cli_fleet_actions.restore_command)
+main.add_command(cli_completion.completion)
+main.add_command(explain)
+main.add_command(new)
+main.add_command(budget_command)
+for _command in (import_command, export_command, search_command, show_command, why_command):
+    main.add_command(_command)
 
 if __name__ == "__main__":  # pragma: no cover
     run()

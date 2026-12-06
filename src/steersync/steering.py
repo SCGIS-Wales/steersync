@@ -389,6 +389,22 @@ def plan_changes(
     )
 
 
+def _fsync_directory(directory: Path) -> None:
+    """Make a rename in ``directory`` durable (POSIX only; best effort)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # best effort: some file systems cannot fsync a directory
+    finally:
+        os.close(fd)
+
+
 def _atomic_write(path: Path, data: bytes, *, mode: int = FILE_MODE) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -403,6 +419,7 @@ def _atomic_write(path: Path, data: bytes, *, mode: int = FILE_MODE) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+    _fsync_directory(path.parent)
 
 
 def apply_plan(
@@ -575,3 +592,169 @@ def write_lock(
         },
     }
     _atomic_write(path, (json.dumps(record, indent=2, sort_keys=False) + "\n").encode("utf-8"))
+
+
+# --- write ahead journal for a pull ----------------------------------------------------
+#
+# A pull writes many files, then the lock. A crash in between would leave files whose
+# lock entries are stale, so the next pull would take them for local edits and keep
+# them. The journal, written before the first file, lists every planned write (with the
+# hash of the new content) and delete; the next run reconciles the lock with what
+# actually reached the disk.
+
+JOURNAL_VERSION = 1
+
+
+class JournalEntry(NamedTuple):
+    """The planned changes of one collection: writes (path to new hash) and deletes."""
+
+    target_dir: Path
+    writes: Mapping[str, str]
+    deletes: tuple[str, ...]
+
+
+def journal_path(lock_path: Path) -> Path:
+    """The journal next to a scope's lock file."""
+    return lock_path.with_name(f"{lock_path.name}.journal.json")
+
+
+def planned_entry(
+    target_dir: Path, source: Mapping[str, bytes], plan: ChangePlan, *, force: bool
+) -> JournalEntry:
+    """What :func:`apply_plan` will write and delete for ``plan``."""
+    writes = list(plan.add) + list(plan.update)
+    deletes = list(plan.delete)
+    if force:
+        writes.extend(r for r in plan.conflict if r in source)
+        deletes.extend(r for r in plan.conflict if r not in source)
+    return JournalEntry(
+        target_dir, {rel: file_digest(source[rel]) for rel in writes}, tuple(deletes)
+    )
+
+
+def write_journal(
+    lock_path: Path,
+    *,
+    remote: str,
+    commit: str | None,
+    collections: Mapping[str, JournalEntry],
+) -> Path:
+    path = journal_path(lock_path)
+    record = {
+        "schema_version": JOURNAL_VERSION,
+        "remote": _USERINFO_RE.sub("", remote),
+        "commit": commit,
+        "collections": {
+            name: {
+                "target_dir": str(entry.target_dir),
+                "writes": dict(sorted(entry.writes.items())),
+                "deletes": sorted(entry.deletes),
+            }
+            for name, entry in sorted(collections.items())
+        },
+    }
+    _atomic_write(path, (json.dumps(record, indent=2) + "\n").encode("utf-8"))
+    return path
+
+
+def remove_journal(lock_path: Path) -> None:
+    path = journal_path(lock_path)
+    path.unlink(missing_ok=True)
+    _fsync_directory(path.parent)
+
+
+class _DamagedJournalError(ValueError):
+    """The journal cannot be trusted."""
+
+
+def _parse_journal(data: object) -> tuple[str, str | None, dict[str, JournalEntry]]:
+    """Validate a journal record; raises ValueError when it is damaged."""
+    if not isinstance(data, dict) or data.get("schema_version") != JOURNAL_VERSION:
+        raise _DamagedJournalError("unknown journal format")
+    remote = data.get("remote")
+    commit = data.get("commit")
+    collections = data.get("collections")
+    if not isinstance(remote, str) or not isinstance(collections, dict):
+        raise _DamagedJournalError("missing remote or collections")
+    if commit is not None and not isinstance(commit, str):
+        raise _DamagedJournalError("bad commit")
+    entries: dict[str, JournalEntry] = {}
+    for name, entry in collections.items():
+        if not isinstance(entry, dict):
+            raise _DamagedJournalError("bad collection entry")
+        target = entry.get("target_dir")
+        writes = entry.get("writes")
+        deletes = entry.get("deletes")
+        if (
+            not isinstance(target, str)
+            or not isinstance(writes, dict)
+            or not isinstance(deletes, list)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in writes.items())
+            or not all(isinstance(d, str) for d in deletes)
+        ):
+            raise _DamagedJournalError("bad collection entry")
+        for relative in (*writes, *deletes):
+            validate_relative_path(relative)
+        entries[str(name)] = JournalEntry(Path(target), writes, tuple(deletes))
+    return remote, commit, entries
+
+
+def recover_journal(lock_path: Path) -> int | None:
+    """Finish the record of a pull that stopped midway; the number of files reconciled.
+
+    ``None`` when there was no journal. A journaled write whose file now has the
+    journaled hash, and a journaled delete whose file is gone, update the lock; anything
+    else keeps its old entry, so the next pull simply applies it again. A damaged
+    journal is renamed to ``.damaged`` with a warning and ignored.
+    """
+    path = journal_path(lock_path)
+    if not path.is_file():
+        return None
+    try:
+        remote, commit, entries = _parse_journal(json.loads(path.read_text("utf-8")))
+    except (OSError, UnicodeDecodeError, ValueError, UnsafePathError) as exc:
+        damaged = path.with_name(f"{path.name}.damaged")
+        try:
+            path.replace(damaged)
+        except OSError:
+            path.unlink(missing_ok=True)
+        log.warning(
+            "the journal of an interrupted pull %s is damaged (%s); set aside as %s",
+            path,
+            exc,
+            damaged.name,
+        )
+        return None
+    lock = read_lock(lock_path)
+    collections = lock_collections(lock)
+    recovered = 0
+    for name, entry in entries.items():
+        files = collections.setdefault(name, {})
+        for relative, digest in entry.writes.items():
+            target = ensure_within(entry.target_dir, Path(relative))
+            try:
+                current = file_digest(target.read_bytes())
+            except OSError:
+                continue
+            if current == digest:
+                files[relative] = digest
+                recovered += 1
+        for relative in entry.deletes:
+            target = ensure_within(entry.target_dir, Path(relative))
+            if not target.exists() and not target.is_symlink():
+                files.pop(relative, None)
+                recovered += 1
+    write_lock(
+        lock_path,
+        remote=str(lock.get("remote") or remote),
+        commit=_recovered_commit(lock.get("commit"), commit),
+        collections=collections,
+    )
+    path.unlink(missing_ok=True)
+    log.warning("finished recovering an interrupted pull (%d files)", recovered)
+    return recovered
+
+
+def _recovered_commit(recorded: object, journaled: str | None) -> str | None:
+    """The commit to keep in a recovered lock: the last complete pull's, if any."""
+    return recorded if isinstance(recorded, str) else journaled

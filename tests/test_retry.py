@@ -123,3 +123,35 @@ def test_decision_can_override_delay_and_limit_attempts() -> None:
     assert clock.slept == [7.0]
     assert caught.value.attempts == 2
     assert len(seen) == 2
+
+
+def test_retry_budget_caps_retries_across_calls() -> None:
+    clock = Clock()
+    budget = retry.RetryBudget(2)
+    policy = RetryPolicy(attempts=4, base_delay=1.0, max_delay=8.0, jitter=0.0)
+
+    def failing() -> str:
+        raise OSError("503")
+
+    def run() -> str:
+        return retry.call_with_retry(
+            failing,
+            policy,
+            operation="op",
+            should_retry=lambda exc, n: retry.RetryDecision(str(exc)),
+            sleep=clock.sleep,
+            clock=clock.time,
+            budget=budget,
+        )
+
+    with pytest.raises(RetryExhaustedError) as caught:
+        run()
+    assert caught.value.budget_exhausted
+    assert "retry budget for this run used up" in str(caught.value)
+    assert caught.value.attempts == 3
+    assert budget.remaining == 0
+    assert not budget.take()
+    with pytest.raises(RetryExhaustedError) as again:
+        run()
+    assert again.value.attempts == 1
+    assert len(clock.slept) == 2
