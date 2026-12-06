@@ -36,7 +36,7 @@ steersync lint --fix --show-fixes --select fm- --ignore fm-move-to-metadata
 
 | Class | Meaning | Applied |
 |---|---|---|
-| safe | Keeps the meaning: a byte order mark, CRLF, blank lines before `---`, `filematchpattern` spelt `fileMatchPattern`, `Always` written `always`, JSON indentation, Markdown whitespace (final newline, trailing spaces, spaces after `#`, list markers and `>`). Bullet, rule and fence styles, list indentation, tabs and blank lines around headings and fences are safe only while the rendered Markdown is unchanged; otherwise they are offered as unsafe | With `--fix`, without a question |
+| safe | Keeps the meaning: a byte order mark, CRLF, blank lines before `---`, `filematchpattern` spelt `fileMatchPattern`, `Always` written `always`, JSON indentation, Markdown whitespace (final newline, trailing spaces, spaces after list markers and `>`). Heading spacing, bullet, rule and fence styles, list indentation, tabs and blank lines around headings and fences are safe only while the rendered Markdown is unchanged; otherwise they are offered as unsafe | With `--fix`, without a question |
 | unsafe | Changes how Kiro loads or renders the file: a misspelt inclusion mode, a comma separated pattern split into a list, a quoted glob, a derived `auto` name, keys moved into `metadata`, a lowercased skill name, blank lines around lists, heading levels, list renumbering, code block style | With `--unsafe-fixes`, or chosen in one checkbox (all unchecked) |
 | never | Line length, bare URLs, fence languages, tables, anything inside `#[[...]]` or fenced code, agent and hook semantics, legacy V3 keys, any file with a possible secret | Reported only |
 

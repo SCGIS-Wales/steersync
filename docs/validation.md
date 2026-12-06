@@ -243,7 +243,7 @@ findings](https://github.com/SCGIS-Wales/steersync/blob/main/docs/lint.md#fixing
 | `md-ul-style` | safe (demoted to unsafe when the rendering changes) | one bullet style |
 | `md-hr-style` | safe (demoted to unsafe when the rendering changes) | one horizontal rule style |
 | `md-fence-style` | safe (demoted to unsafe when the rendering changes) | one code fence style |
-| `md-heading-space` | safe | one space after # and headings at the left margin |
+| `md-heading-space` | safe (demoted to unsafe when the rendering changes) | one space after # and headings at the left margin |
 | `md-list-space` | safe | one space after list markers |
 | `md-quote-space` | safe | one space after > in block quotes |
 | `md-list-indent` | safe (demoted to unsafe when the rendering changes) | consistent list indentation |
