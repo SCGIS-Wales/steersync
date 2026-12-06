@@ -212,3 +212,15 @@ def mr(
     write_reports(result, config, out)
     click.echo(text_summary(result, config, out))
     sys.exit(result.summary.exit_code)
+
+
+# The other ci commands live in their own modules; registered here so `ci` lists them all.
+from steersync.ci.cli_main import (  # noqa: E402
+    catalogue_command,
+    main_command,
+    open_issue_command,
+)
+from steersync.ci.cli_report import report_command  # noqa: E402
+
+for _command in (report_command, main_command, catalogue_command, open_issue_command):
+    ci.add_command(_command)

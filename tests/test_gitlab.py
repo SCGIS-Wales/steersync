@@ -376,3 +376,212 @@ def test_resolve_client_gives_each_run_a_budget(config: Config) -> None:
         gitlab.resolve_client(config, {"GITLAB_TOKEN": "t"}, CENTRAL, budget=shared).budget
         is shared
     )
+
+
+# --- the CI gate: client from CI variables, pagination, notes and labels -------------------
+
+CI_ENV = {
+    "CI_API_V4_URL": "https://gitlab.example.com/api/v4/",
+    "CI_PROJECT_ID": "7",
+    "CI_JOB_TOKEN": "job-token-value",
+    "KIRO_GATE_REPORT_TOKEN": "report-token-value",
+    "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+}
+MARKER = "steersync-ci:report v1"
+
+
+def ci_client(config: Config, answers: list[Any], token_env: str = gitlab.JOB_TOKEN_ENV) -> Any:
+    clock = Clock()
+    return gitlab.client_from_ci_env(CI_ENV, token_env=token_env, config=config)._replace(
+        opener=FakeOpener(answers), sleep=clock.sleep, clock=clock.time
+    )
+
+
+def _query(request: urllib.request.Request) -> dict[str, str]:
+    import urllib.parse
+
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(request.full_url).query))
+
+
+def test_client_from_ci_env_picks_the_job_token_header(config: Config, opener: FakeOpener) -> None:
+    client = gitlab.client_from_ci_env(CI_ENV)
+    assert client.api_url == "https://gitlab.example.com/api/v4"
+    assert client.project_id == "7"
+    assert client.target_branch == "main"
+    assert client.token_header == "JOB-TOKEN"
+    assert client.timeout == 30
+    report = gitlab.client_from_ci_env(CI_ENV, token_env="KIRO_GATE_REPORT_TOKEN", config=config)
+    assert report.token_header == "PRIVATE-TOKEN"
+    assert report.token == "report-token-value"
+    assert report.timeout == config.gitlab.timeout_seconds
+    opener.answers.append([])
+    gitlab.list_notes(client, 3)
+    request = opener.requests[0]
+    assert request.get_header("Job-token") == "job-token-value"
+    assert request.get_header("Private-token") is None
+    assert request.full_url.startswith("https://gitlab.example.com/api/v4/projects/7/")
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [("CI_JOB_TOKEN", "CI_JOB_TOKEN is not set"), ("CI_PROJECT_ID", "CI_API_V4_URL and")],
+)
+def test_client_from_ci_env_needs_its_variables(missing: str, message: str) -> None:
+    env = {k: v for k, v in CI_ENV.items() if k != missing}
+    with pytest.raises(GitLabError, match=message) as caught:
+        gitlab.client_from_ci_env(env)
+    assert "job-token-value" not in str(caught.value)
+
+
+def test_open_merge_requests_detailed_pages_until_a_short_page(config: Config) -> None:
+    full = [
+        {
+            "iid": n,
+            "source_branch": f"b{n}",
+            "author": {"username": "jdoe"},
+            "web_url": f"u{n}",
+            "source_project_id": 7,
+        }
+        for n in range(1, 101)
+    ]
+    tail = [{"iid": 101, "source_branch": "x", "author": None}, {"iid": "bad"}, "garbage"]
+    client = ci_client(config, [full, tail])
+    found = gitlab.open_merge_requests_detailed(client, "main")
+    assert len(found) == 101
+    assert found[0] == gitlab.MrInfo(1, "b1", "jdoe", "u1", 7)
+    assert found[-1] == gitlab.MrInfo(101, "x", "", "", None)
+    requests = client.opener.requests
+    assert [_query(r)["page"] for r in requests] == ["1", "2"]
+    assert _query(requests[0]) == {
+        "state": "opened",
+        "target_branch": "main",
+        "per_page": "100",
+        "page": "1",
+    }
+
+
+def test_pagination_stops_on_an_empty_page_and_at_the_cap(
+    config: Config, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    page = [{"iid": n} for n in range(100)]
+    client = ci_client(config, [page, []])
+    assert len(gitlab.open_merge_requests_detailed(client, "main")) == 100
+    monkeypatch.setattr(gitlab, "MAX_PAGES", 2)
+    client = ci_client(config, [page, page])
+    assert len(gitlab.open_merge_requests_detailed(client, "main")) == 200
+    assert "stopped after 2 pages" in caplog.text
+    assert gitlab.open_merge_requests_detailed(ci_client(config, [{"not": "a list"}]), "m") == []
+
+
+def test_list_notes_and_has_marker(config: Config) -> None:
+    client = ci_client(config, [[{"id": 1, "body": "hi"}, {"id": None}, {"id": 2, "body": None}]])
+    assert gitlab.list_notes(client, 4) == [gitlab.Note(1, "hi"), gitlab.Note(2, "")]
+    assert _query(client.opener.requests[0])["sort"] == "asc"
+    assert gitlab.has_marker(f"<!--{MARKER}  -->\nbody", MARKER)
+    assert not gitlab.has_marker("<!-- steersync-ci:report v2 -->", MARKER)
+
+
+def test_upsert_note_creates_then_updates(config: Config) -> None:
+    body = f"<!-- {MARKER} -->\nfirst"
+    client = ci_client(config, [[{"id": 1, "body": "unrelated"}], {"id": 55}])
+    assert gitlab.upsert_note(client, 4, body, MARKER) == 55
+    post = client.opener.requests[1]
+    assert post.get_method() == "POST"
+    assert post.full_url.endswith("/merge_requests/4/notes")
+    assert json.loads(post.data) == {"body": body}
+
+    client = ci_client(config, [[{"id": 1, "body": "x"}, {"id": 55, "body": body}], {"id": 55}])
+    assert gitlab.upsert_note(client, 4, body.replace("first", "second"), MARKER) == 55
+    put = client.opener.requests[1]
+    assert put.get_method() == "PUT"
+    assert put.full_url.endswith("/merge_requests/4/notes/55")
+    assert json.loads(put.data) == {"body": f"<!-- {MARKER} -->\nsecond"}
+
+
+def test_upsert_note_never_creates_two_after_a_lost_response(config: Config) -> None:
+    body = f"<!-- {MARKER} -->\nreport"
+    # The POST fails with 502 but the note was made: the retry finds it and updates it.
+    client = ci_client(config, [[], http_error(502), [{"id": 9, "body": body}], {"id": 9}])
+    assert gitlab.upsert_note(client, 4, body, MARKER) == 9
+    assert [r.get_method() for r in client.opener.requests] == ["GET", "POST", "GET", "PUT"]
+    # Nothing was made: the second attempt creates it.
+    client = ci_client(config, [[], http_error(503), [], {"id": 10}])
+    assert gitlab.upsert_note(client, 4, body, MARKER) == 10
+
+
+def test_upsert_note_failures(config: Config) -> None:
+    with pytest.raises(GitLabError, match="refused with HTTP 403"):
+        gitlab.upsert_note(ci_client(config, [[], http_error(403)]), 4, "b", MARKER)
+    with pytest.raises(GitLabError, match="after 4 attempts"):
+        gitlab.upsert_note(
+            ci_client(config, [[], *(http_error(503) if i % 2 == 0 else [] for i in range(7))]),
+            4,
+            "b",
+            MARKER,
+        )
+    with pytest.raises(GitLabError, match="did not return the created note"):
+        gitlab.upsert_note(ci_client(config, [[], {"no": "id"}]), 4, "b", MARKER)
+
+
+def test_upsert_note_reports_a_used_up_budget(config: Config) -> None:
+    client = ci_client(config, [[], http_error(503), [], http_error(503)])._replace(
+        budget=RetryBudget(1)
+    )
+    with pytest.raises(GitLabError, match="budget"):
+        gitlab.upsert_note(client, 4, "b", MARKER)
+
+
+def test_set_labels(config: Config) -> None:
+    client = ci_client(config, [None, None])
+    gitlab.set_labels(client, 4, add=["kiro-gate::passed"], remove=["kiro-gate::failed", "x"])
+    request = client.opener.requests[0]
+    assert request.get_method() == "PUT"
+    assert request.full_url.endswith("/projects/7/merge_requests/4")
+    assert json.loads(request.data) == {
+        "add_labels": "kiro-gate::passed",
+        "remove_labels": "kiro-gate::failed,x",
+    }
+    gitlab.set_labels(client, 4, remove=["y"])
+    assert json.loads(client.opener.requests[1].data) == {"remove_labels": "y"}
+    gitlab.set_labels(client, 4)
+    assert len(client.opener.requests) == 2
+
+
+# --- create_or_update_issue (the CI gate's red default branch issue) --------------------------
+
+
+def test_issue_create_retried_after_a_lost_response_opens_one(config: Config) -> None:
+    # Lookup: none; create: 502 (it was created anyway); lookup again: found.
+    client, _, events = scripted(
+        config, [[], http_error(502), [{"iid": 7}, {"iid": "x"}], {"id": 1}]
+    )
+    assert gitlab.create_or_update_issue(client, title="T", body="b", label="l-main-red") == 7
+    methods = [r.get_method() for r in client.opener.requests]
+    assert methods == ["GET", "POST", "GET"]
+    assert len(events) == 1
+
+
+def test_issue_lookup_skips_items_without_an_iid(config: Config) -> None:
+    client, _, _ = scripted(config, [[{"iid": "x"}, "junk"], {"iid": 3}])
+    assert gitlab.create_or_update_issue(client, title="T", body="b", label="l") == 3
+    sent = json.loads(client.opener.requests[1].data)
+    assert sent == {"title": "T", "description": "b", "labels": "l"}
+    client, _, _ = scripted(config, [[{"iid": 3}], {"id": 9}])
+    assert gitlab.create_or_update_issue(client, title="T", body="again", label="l") == 3
+    assert client.opener.requests[1].full_url.endswith("/issues/3/notes")
+
+
+def test_issue_create_refused_or_exhausted_is_a_gitlab_error(config: Config) -> None:
+    client, _, _ = scripted(config, [None, http_error(403)])
+    with pytest.raises(GitLabError, match="HTTP 403"):
+        gitlab.create_or_update_issue(client, title="T", body="b", label="l")
+    answers: list[Any] = [[]]
+    for _ in range(3):
+        answers += [http_error(503), []]
+    client, _, _ = scripted(config, [*answers, http_error(503)])
+    with pytest.raises(GitLabError, match="POST issues failed after 4 attempts"):
+        gitlab.create_or_update_issue(client, title="T", body="b", label="l")
+    client, _, _ = scripted(config, [[], http_error(503)])
+    client = client._replace(budget=RetryBudget(0))
+    with pytest.raises(GitLabError, match="retry budget for this run used up"):
+        gitlab.create_or_update_issue(client, title="T", body="b", label="l")

@@ -11,6 +11,7 @@ variable named in configuration, and it never reaches a log line.
 import email.utils
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -67,6 +68,8 @@ class GitLabClient(NamedTuple):
     clock: Callable[[], float] = time.monotonic
     on_retry: Callable[[RetryEvent], None] = _log_retry
     budget: RetryBudget | None = None  # shared by every call of one run
+    # "JOB-TOKEN" for a CI job token (CI_JOB_TOKEN), "PRIVATE-TOKEN" for any other token.
+    token_header: str = "PRIVATE-TOKEN"  # noqa: S105 - a header name, not a token
 
     @property
     def project_id(self) -> str:
@@ -178,7 +181,7 @@ def _send(
         data=data,
         method=method,
         headers={
-            "PRIVATE-TOKEN": client.token,
+            client.token_header: client.token,
             "User-Agent": USER_AGENT,
             "Accept": "application/json",
             **({"Content-Type": "application/json"} if data is not None else {}),
@@ -416,6 +419,212 @@ def ensure_merge_request(
     )
 
 
+# --- the CI gate: a client from CI variables, notes, labels and open proposals ---------------
+
+JOB_TOKEN_ENV = "CI_JOB_TOKEN"  # noqa: S105 - the variable name, not a token
+PER_PAGE = 100
+MAX_PAGES = 20  # 2,000 items: far more open merge requests or notes than one gate needs
+
+
+class MrInfo(NamedTuple):
+    """An open merge request as the CI gate's overlap check needs it."""
+
+    iid: int
+    source_branch: str
+    author: str  # username, "" when GitLab did not say
+    web_url: str
+    source_project_id: int | None
+
+
+class Note(NamedTuple):
+    id: int
+    body: str
+
+
+def client_from_ci_env(
+    env: Mapping[str, str],
+    *,
+    token_env: str = JOB_TOKEN_ENV,
+    config: Config | None = None,
+    budget: RetryBudget | None = None,
+) -> GitLabClient:
+    """A client for the project a GitLab CI job runs in: ``CI_API_V4_URL``, ``CI_PROJECT_ID``.
+
+    The token comes from ``token_env``; ``CI_JOB_TOKEN`` is sent in the ``JOB-TOKEN``
+    header GitLab expects for job tokens, any other token as ``PRIVATE-TOKEN``. Timeouts
+    and retries follow ``config.gitlab`` when a configuration is given.
+    """
+    token = env.get(token_env, "").strip()
+    if not token:
+        msg = f"no GitLab token: {token_env} is not set"
+        raise GitLabError(msg)
+    api_url = env.get("CI_API_V4_URL", "").strip().rstrip("/")
+    project = env.get("CI_PROJECT_ID", "").strip()
+    if not api_url or not project:
+        msg = "CI_API_V4_URL and CI_PROJECT_ID must be set (run inside a GitLab CI job)"
+        raise GitLabError(msg)
+    target = (
+        env.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "").strip()
+        or env.get("CI_DEFAULT_BRANCH", "").strip()
+    )
+    header = "JOB-TOKEN" if token_env == JOB_TOKEN_ENV else "PRIVATE-TOKEN"
+    if config is None:
+        return GitLabClient(
+            api_url,
+            project,
+            token,
+            target,
+            30,
+            token_env=token_env,
+            budget=budget if budget is not None else RetryBudget(),
+            token_header=header,
+        )
+    settings = config.gitlab
+    return GitLabClient(
+        api_url,
+        project,
+        token,
+        target,
+        settings.timeout_seconds,
+        token_env=token_env,
+        policy=RetryPolicy(
+            attempts=settings.retries + 1,
+            base_delay=settings.retry_backoff_seconds,
+            max_delay=settings.retry_max_backoff_seconds,
+        ),
+        retry_statuses=frozenset(settings.retry_statuses),
+        retry_not_found=settings.retry_not_found,
+        budget=budget if budget is not None else RetryBudget(),
+        token_header=header,
+    )
+
+
+def _paged(client: GitLabClient, path: str, query: Mapping[str, str]) -> list[Mapping[str, Any]]:
+    """Every item of a paginated GET, ``PER_PAGE`` at a time, at most ``MAX_PAGES`` pages."""
+    items: list[Mapping[str, Any]] = []
+    for page in range(1, MAX_PAGES + 1):
+        payload = _request(
+            client, "GET", path, query={**query, "per_page": str(PER_PAGE), "page": str(page)}
+        )
+        if not isinstance(payload, list) or not payload:
+            return items
+        items.extend(item for item in payload if isinstance(item, Mapping))
+        if len(payload) < PER_PAGE:
+            return items
+    log.warning("GitLab API GET %s: stopped after %d pages", path, MAX_PAGES)
+    return items
+
+
+def _optional_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def open_merge_requests_detailed(client: GitLabClient, target_branch: str) -> list[MrInfo]:
+    """Every open merge request into ``target_branch``, with its author and source project."""
+    found: list[MrInfo] = []
+    query = {"state": "opened", "target_branch": target_branch}
+    for item in _paged(client, "merge_requests", query):
+        iid = _optional_int(item.get("iid"))
+        if iid is None:
+            continue
+        author = item.get("author")
+        username = author.get("username", "") if isinstance(author, Mapping) else ""
+        found.append(
+            MrInfo(
+                iid,
+                str(item.get("source_branch", "")),
+                str(username or ""),
+                str(item.get("web_url", "")),
+                _optional_int(item.get("source_project_id")),
+            )
+        )
+    return found
+
+
+def list_notes(client: GitLabClient, iid: int) -> list[Note]:
+    """The notes (comments) of merge request ``iid``, oldest first."""
+    query = {"sort": "asc", "order_by": "created_at"}
+    notes: list[Note] = []
+    for item in _paged(client, f"merge_requests/{iid}/notes", query):
+        note_id = _optional_int(item.get("id"))
+        if note_id is not None:
+            notes.append(Note(note_id, str(item.get("body") or "")))
+    return notes
+
+
+def has_marker(body: str, marker: str) -> bool:
+    """Whether ``body`` carries the hidden comment ``<!-- marker -->`` (spacing ignored)."""
+    pattern = r"<!--\s*" + re.escape(marker.strip()) + r"\s*-->"
+    return re.search(pattern, body) is not None
+
+
+def _marked_note(client: GitLabClient, iid: int, marker: str) -> Note | None:
+    return next((n for n in list_notes(client, iid) if has_marker(n.body, marker)), None)
+
+
+def upsert_note(client: GitLabClient, iid: int, body: str, marker: str) -> int:
+    """Create or update the one note of merge request ``iid`` that carries ``marker``.
+
+    The note whose body holds ``<!-- marker -->`` is edited in place; without one a note
+    is created. A retried create looks for the note first, so a lost response never
+    leaves two. Returns the note id.
+    """
+    path = f"merge_requests/{iid}/notes"
+    existing = _marked_note(client, iid, marker)
+    if existing is not None:
+        _request(client, "PUT", f"{path}/{existing.id}", body={"body": body})
+        return existing.id
+    attempts = 0
+
+    def create_once() -> Any:  # noqa: ANN401 - JSON payload
+        nonlocal attempts
+        attempts += 1
+        if attempts > 1:
+            # The previous attempt may have created it before the connection failed.
+            again = _marked_note(client, iid, marker)
+            if again is not None:
+                _send(client, "PUT", f"{path}/{again.id}", body={"body": body})
+                return {"id": again.id}
+        return _send(client, "POST", path, body={"body": body})
+
+    try:
+        payload = call_with_retry(
+            create_once,
+            client.policy,
+            operation=f"GitLab API POST {path}",
+            should_retry=_retry_rule(client, "POST"),
+            on_retry=client.on_retry,
+            sleep=client.sleep,
+            clock=client.clock,
+            budget=client.budget,
+        )
+    except RetryExhaustedError as exc:
+        msg = f"GitLab API POST {path} failed after {exc.attempts} attempts: {exc.last}"
+        if exc.budget_exhausted:
+            msg = f"{msg}; {BUDGET_USED_UP}"
+        raise GitLabError(msg) from exc
+    except HttpAttemptError as exc:
+        raise GitLabError(_as_error(client, "POST", path, exc)) from exc
+    note_id = _optional_int(payload.get("id")) if isinstance(payload, Mapping) else None
+    if note_id is None:
+        msg = "GitLab API did not return the created note"
+        raise GitLabError(msg)
+    return note_id
+
+
+def set_labels(
+    client: GitLabClient, iid: int, add: Sequence[str] = (), remove: Sequence[str] = ()
+) -> None:
+    """Add and remove labels on merge request ``iid`` (other labels are left alone)."""
+    body: dict[str, str] = {}
+    if add:
+        body["add_labels"] = ",".join(add)
+    if remove:
+        body["remove_labels"] = ",".join(remove)
+    if body:
+        _request(client, "PUT", f"merge_requests/{iid}", body=body)
+
+
 # --- merge request state for `steersync status` ----------------------------------------------
 
 MR_STATES: tuple[str, ...] = ("opened", "merged", "closed")
@@ -508,3 +717,79 @@ def recent_merge_requests(
         return mr.source_branch in wanted or mine
 
     return [mr for mr in found if relevant(mr)]
+
+
+# --- the CI gate: one issue for a red default branch (R13) -----------------------------------
+
+
+def _open_issue_with_label(client: GitLabClient, label: str) -> int | None:
+    """The iid of the oldest open issue carrying ``label``, or None."""
+    payload = _request(
+        client,
+        "GET",
+        "issues",
+        query={
+            "state": "opened",
+            "labels": label,
+            "order_by": "created_at",
+            "sort": "asc",
+            "per_page": "1",
+        },
+    )
+    items = payload if isinstance(payload, list) else []
+    for item in items:
+        if isinstance(item, Mapping) and (iid := _optional_int(item.get("iid"))) is not None:
+            return iid
+    return None
+
+
+def create_or_update_issue(client: GitLabClient, *, title: str, body: str, label: str) -> int:
+    """Open one issue labelled ``label``, or add ``body`` as a note to the open one.
+
+    Returns the issue iid. A retried create looks for the issue first, so a lost response
+    never opens two.
+    """
+    existing = _open_issue_with_label(client, label)
+    if existing is not None:
+        _request(client, "POST", f"issues/{existing}/notes", body={"body": body})
+        return existing
+    attempts = 0
+
+    def create_once() -> Any:  # noqa: ANN401 - JSON payload
+        nonlocal attempts
+        attempts += 1
+        if attempts > 1:
+            # The previous attempt may have created it before the connection failed.
+            again = _open_issue_with_label(client, label)
+            if again is not None:
+                return {"iid": again}
+        return _send(
+            client,
+            "POST",
+            "issues",
+            body={"title": title, "description": body, "labels": label},
+        )
+
+    try:
+        payload = call_with_retry(
+            create_once,
+            client.policy,
+            operation="GitLab API POST issues",
+            should_retry=_retry_rule(client, "POST"),
+            on_retry=client.on_retry,
+            sleep=client.sleep,
+            clock=client.clock,
+            budget=client.budget,
+        )
+    except RetryExhaustedError as exc:
+        msg = f"GitLab API POST issues failed after {exc.attempts} attempts: {exc.last}"
+        if exc.budget_exhausted:
+            msg = f"{msg}; {BUDGET_USED_UP}"
+        raise GitLabError(msg) from exc
+    except HttpAttemptError as exc:
+        raise GitLabError(_as_error(client, "POST", "issues", exc)) from exc
+    iid = _optional_int(payload.get("iid")) if isinstance(payload, Mapping) else None
+    if iid is None:
+        msg = "GitLab API did not return the created issue"
+        raise GitLabError(msg)
+    return iid
