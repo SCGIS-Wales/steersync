@@ -13,29 +13,11 @@ from rich.table import Table
 from rich.text import Text
 
 from steersync.fleet import Counts, RemoteStatus, RepoStatus, State
+from steersync.fleet_view import GLYPH as GLYPHS
+from steersync.fleet_view import STYLE as STYLES
 from steersync.lint import LintReport
 
 NONE = "·"
-GLYPHS: dict[State, str] = {
-    "error": "✗",
-    "diverged": "⇅",
-    "local-ahead": "↑",
-    "central-ahead": "↓",
-    "proposed": "◌",
-    "in-sync": "✓",
-    "unconfigured": "?",
-    "missing": "?",
-}
-STYLES: dict[State, str] = {
-    "error": "bold red",
-    "diverged": "red",
-    "local-ahead": "yellow",
-    "central-ahead": "cyan",
-    "proposed": "blue",
-    "in-sync": "green",
-    "unconfigured": "dim",
-    "missing": "dim",
-}
 NEXT_STEPS: dict[State, str] = {
     "local-ahead": "steersync push",
     "central-ahead": "steersync pull",

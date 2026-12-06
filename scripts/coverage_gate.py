@@ -17,6 +17,7 @@ GATES: tuple[tuple[str, float, float], ...] = (
     ("src/steersync/plan*.py", 95.0, 90.0),
     ("src/steersync/progress.py", 95.0, 90.0),
     ("src/steersync/budget.py", 95.0, 90.0),
+    ("src/steersync/fleet_view.py", 95.0, 90.0),
     ("src/steersync/cli_options.py", 95.0, 90.0),
     ("src/steersync/fixes/*.py", 95.0, 90.0),
     ("src/steersync/schema/*.py", 95.0, 90.0),

@@ -1,7 +1,6 @@
-"""fleet push, pull and restore, typed overwrite confirmation, and the interactive overview."""
+"""fleet push, pull and restore, and the typed overwrite confirmation."""
 
 import json
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -10,17 +9,7 @@ from click.testing import CliRunner
 
 from steersync import fleet, fleet_plan, gitops, sync
 from steersync.cli import main
-from steersync.cli_fleet_actions import (
-    DETAILS,
-    PULL,
-    PUSH,
-    QUIT,
-    Prompts,
-    overview,
-)
 from steersync.errors import GitError, GitLabError
-from steersync.fleet import RepoStatus
-from steersync.plan import Plan
 from tests.conftest import STEERING, by_name, git
 
 LOCAL = STEERING.format(n=9)
@@ -159,96 +148,6 @@ def test_one_failure_does_not_stop_the_batch(
     assert "HTTP 503 after 4 attempts" in result.output
     assert f"rerun: cd {fleet_env['ahead'].resolve()} && steersync push" in result.output
     assert "done" in result.output
-
-
-class Scripted:
-    """Answers questions in order and records what was asked."""
-
-    def __init__(self, answers: list[object]) -> None:
-        self.answers = answers
-        self.asked: list[str] = []
-
-    def take(self, message: str) -> Any:
-        self.asked.append(message)
-        return self.answers.pop(0)
-
-    def prompts(self) -> Prompts:
-        def select(message: str, choices: list[str]) -> Any:
-            del choices
-            return self.take(message)
-
-        def checkbox(message: str, choices: object) -> Any:
-            del choices
-            return self.take(message)
-
-        def confirm(message: str, default: bool) -> Any:
-            del default
-            return self.take(message)
-
-        return Prompts(select=select, checkbox=checkbox, text=self.take, confirm=confirm)
-
-
-def test_interactive_overview_flows(fleet_env: dict[str, Path]) -> None:
-    import os
-
-    from steersync import registry
-    from steersync.paths import registry_path
-
-    entries = registry.load(registry_path(os.environ)).paths()
-    report = fleet.collect(entries, os.environ)
-    path = {name: str(p.resolve()) for name, p in fleet_env.items()}
-    shown: list[str] = []
-    applied: list[list[str]] = []
-
-    def build(action: fleet_plan.Action, rows: Sequence[RepoStatus]) -> tuple[Plan, list[Any]]:
-        sink: list[Any] = []
-        plan = fleet_plan.build_fleet_plan(action, rows, os.environ, sink=sink)
-        recorded = Plan(
-            plan.command,
-            tuple(
-                s.__class__(**{**s.__dict__, "apply": _recorder(s.id, applied)}) for s in plan.steps
-            ),
-        )
-        return recorded, sink
-
-    script = Scripted(
-        [
-            DETAILS,
-            path["both"],
-            PUSH,
-            [f"push:{path['ahead']}"],
-            PULL,
-            [f"pull:{path['behind']}", f"overwrite:{path['both']}"],
-            PULL,
-            [],
-            QUIT,
-        ]
-    )
-
-    def show(row: RepoStatus) -> None:
-        shown.append(row.path)
-
-    outcomes = overview(script.prompts(), lambda: report, lambda _: None, show, build)
-    assert outcomes == []
-    assert shown == [path["both"]]
-    assert [sorted(group) for group in applied] == [
-        [f"push:{path['ahead']}"],
-        sorted([f"pull:{path['behind']}", f"overwrite:{path['both']}"]),
-    ]
-    # One checkbox per action, and no other question.
-    assert script.asked.count("Select the changes to apply (space toggles, enter applies):") == 3
-
-
-def _recorder(step_id: str, applied: list[list[str]]) -> Any:
-    from steersync.plan import StepResult
-
-    def apply() -> StepResult:
-        if not applied or applied[-1][-1].split(":")[0] == "push" or step_id.startswith("push"):
-            applied.append([])
-        applied[-1].append(step_id)
-        return StepResult(step_id, True, "recorded")
-
-    return apply
 
 
 def test_fleet_steps_run_inside_a_progress_bar(fleet_env: dict[str, Path]) -> None:
