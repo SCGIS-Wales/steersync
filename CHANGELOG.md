@@ -7,6 +7,14 @@ Keep a Changelog and the project uses semantic versioning.
 
 ### Changed (breaking)
 
+- `steersync fleet` on a terminal opens a full screen application: one screen with the
+  table, a detail pane that follows the cursor, a progress line and the key bar. Select rows
+  with `space` or `a`, press `p` to push or `l` to pull; there is no confirmation. `o`
+  overwrites local edits after a backup and is the only question. The menu and checkbox loop
+  is gone.
+- The plain fleet table has the columns `# Repository Project State Push Pull Proposal`,
+  shows each state as a glyph and a word, and lists errors under the table.
+- Requires rich 14.2 or later and the new dependency Textual 8.2.
 - `steersync status` is a summary. It shows the central repository, the state of the
   repository, one line per collection with changes (to push, to pull, changed on both
   sides), the number of open proposals, the lint counts and the next step. Files, proposal
@@ -14,9 +22,18 @@ Keep a Changelog and the project uses semantic versioning.
   `--global` (or `fleet.include_global: true`). Outside a repository it prints one line that
   points to `steersync fleet`. It exits 5 when the repository is in state `error`, as
   `steersync fleet status` does. `status --json` is unchanged.
+- `hook.timeout_seconds` bounds a whole push or pull started by a hook, not each git call.
+  git and GitLab retries and timeouts are lowered until the slowest possible run fits.
 
 ### Added
 
+- `steersync fleet --plain`, and `ui.mode` and `ui.theme` take effect: the table is printed
+  instead of the application without a terminal, with `TERM=dumb`, or with `CI` or
+  `STEERSYNC_PLAIN` set.
+- Live progress per repository in the fleet application, and a total bar. Ctrl C or `q` ends
+  the running git process group and skips the rest.
+- `fleet status --json` gains `merge_request_iid`; with a GitLab token, proposed rows show
+  their merge request number.
 - `steersync fleet status --json` gives each repository a `proposals` list: every open
   proposal branch of its project on the central repository.
 - `git.https_token_auth` (off by default): git over HTTPS authenticates with the token in
@@ -48,6 +65,19 @@ Keep a Changelog and the project uses semantic versioning.
   then waits. With `ui.progress.learn` the expected durations become a moving average per
   central host in `$XDG_STATE_HOME/steersync/timings.json`. The bar never goes backwards.
 - New `ui` configuration section: `ui.mode`, `ui.theme` and `ui.progress`.
+- A push with new content replaces your own earlier proposals for the same project: their
+  merge requests are closed with a note when a GitLab token is set, and their branches are
+  deleted. Other people's proposals are never touched. `branch.supersede_own: false` keeps
+  them. `--dry-run` says what would be replaced; JSON output lists them in `superseded`.
+- `mcp` configuration: `startup_timeout_ms` and `request_timeout_ms` become `timeout` and
+  `requestTimeout` in the rendered `mcp.json` entry. Every MCP tool finishes or fails inside
+  `mcp.tool_budget_seconds` (150).
+- `steersync doctor` and `doctor_kiro_config` show the installed version and the versions the
+  Kiro session hook and MCP entry pin, with one line when these differ.
+- `steersync doctor --check-update` asks the package index (`update.index_url`) for the
+  newest release. It makes no request without the flag.
+- `steersync setup` moves stale pins (step `mcp.pin`) and downloads the pinned MCP server
+  once (step `mcp.warm`), so Kiro's first start does not wait.
 
 ### Changed
 
@@ -65,6 +95,14 @@ Keep a Changelog and the project uses semantic versioning.
 
 - The warning about other open proposals is one line on standard error, with a count
   and no branch names (`steersync status -v` lists them). It is no longer printed twice.
+- `md-heading-space` is a safe fix only while the rendered Markdown is unchanged: PyMarkdown's
+  heading fix can also move an indented list item, and then the fix is proposed, not applied.
+- The MCP server returns every failure as a tool error, including unexpected exceptions, and
+  the session stays usable.
+- An MCP tool no longer outlives Kiro's request timeout. A tool that runs out of time, or that
+  Kiro cancels, ends its git process group, ssh included.
+- Two writing MCP calls for the same repository no longer run at the same time.
+- Closing Kiro, or SIGTERM to the server, ends every git process the server started.
 
 ## [0.11.0] - 2026-11-26
 
