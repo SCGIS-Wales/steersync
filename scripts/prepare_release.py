@@ -6,11 +6,11 @@ Used by the CI workflow on every push to ``main``. The decision is deterministic
    released as it is (a manual bump in the pull request wins).
 2. Otherwise the bump comes from the merged pull request, first match wins:
    a ``release:major|minor|patch|skip`` label, a Conventional Commits prefix in
-   the title (``feat!:`` or ``BREAKING CHANGE`` is major, ``feat:`` minor,
-   ``fix:`` ``perf:`` ``refactor:`` ``deps:`` patch, ``docs:`` ``chore:`` ``ci:``
-   ``test:`` ``style:`` ``build:`` skip), then the ``## [Unreleased]`` section of
-   ``CHANGELOG.md`` (``### Added`` or ``### Removed`` present is minor, any other
-   content patch, empty skip).
+   the title (``feat!:`` or ``BREAKING CHANGE`` is major, ``feat:`` minor, every
+   other type patch), then the ``## [Unreleased]`` section of ``CHANGELOG.md``
+   (``### Added`` or ``### Removed`` present is minor, anything else patch).
+   Every merged pull request is released; only the ``release:skip`` label
+   holds one back.
 3. ``apply`` rewrites the version file and moves the Unreleased notes under the
    new version with today's date, adding the pull request title as the only
    note when the section was empty.
@@ -41,12 +41,12 @@ TITLE_BUMPS: dict[str, Bump] = {
     "refactor": "patch",
     "deps": "patch",
     "revert": "patch",
-    "docs": "skip",
-    "chore": "skip",
-    "ci": "skip",
-    "test": "skip",
-    "style": "skip",
-    "build": "skip",
+    "docs": "patch",
+    "chore": "patch",
+    "ci": "patch",
+    "test": "patch",
+    "style": "patch",
+    "build": "patch",
 }
 MINOR_HEADINGS = ("### Added", "### Removed")
 
@@ -106,8 +106,6 @@ def bump_from_title(title: str) -> Bump | None:
 
 def bump_from_changelog(changelog: str) -> Bump:
     body = unreleased_section(changelog)
-    if not body:
-        return "skip"
     if any(heading in body for heading in MINOR_HEADINGS):
         return "minor"
     return "patch"
@@ -121,10 +119,7 @@ def decide_bump(labels: list[str], title: str, changelog: str) -> tuple[Bump, st
     from_title = bump_from_title(title)
     if from_title is not None:
         return from_title, f"pull request title prefix ({title.split(':', 1)[0]})"
-    from_changelog = bump_from_changelog(changelog)
-    if from_changelog == "skip":
-        return "skip", "no release label, no typed title and an empty Unreleased section"
-    return from_changelog, "Unreleased section of CHANGELOG.md"
+    return bump_from_changelog(changelog), "Unreleased section of CHANGELOG.md"
 
 
 def move_unreleased(

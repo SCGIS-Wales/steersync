@@ -61,8 +61,9 @@ def test_version_helpers() -> None:
         ([], "feat(cli)!: drop flag", "major"),
         ([], "fix: retry", "patch"),
         ([], "Something with BREAKING CHANGE inside", "major"),
-        ([], "docs: readme", "skip"),
-        ([], "ci: pin actions", "skip"),
+        ([], "docs: readme", "patch"),
+        ([], "ci: pin actions", "patch"),
+        ([], "build(deps): Bump rich", "patch"),
         ([], "Plain title", "minor"),
     ],
 )
@@ -77,8 +78,8 @@ def test_changelog_drives_the_bump_without_labels_or_prefix() -> None:
     assert prepare_release.decide_bump([], "Plain", patch_only)[0] == "patch"
     empty = "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-10-12\n\n- Old.\n"
     bump, reason = prepare_release.decide_bump([], "Plain", empty)
-    assert bump == "skip"
-    assert "empty Unreleased" in reason
+    assert bump == "patch"
+    assert "Unreleased" in reason
     assert prepare_release.unreleased_section("# No sections\n") == ""
 
 
