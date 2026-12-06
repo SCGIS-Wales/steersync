@@ -368,7 +368,7 @@ jobs:
             url="file://${PWD}/${wheel}"
           fi
           uv venv --python "${PYTHON_VERSION}" "${RUNNER_TEMP}/smoke"
-          uv pip install --python "${bin}/python" "${wheel}"
+          uv pip install --python "${RUNNER_TEMP}/smoke" "${wheel}"
           "${bin}/steersync" --version
           "${bin}/steersync" config default >/dev/null
           "${bin}/steersync" lint docs/examples
