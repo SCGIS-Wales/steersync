@@ -5,6 +5,12 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-06
+
+### Changed
+
+- ci: release every merged pull request, with install commands in the notes (#59)
+
 ## [0.12.0] - 2026-12-06
 
 ### Changed (breaking)
