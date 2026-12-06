@@ -15,7 +15,9 @@ overwrites a file you edited without asking.
 ## Install
 
 Requires Python 3.14 or newer and git 2.18 or newer. [uv](https://docs.astral.sh/uv/)
-installs Python 3.14 for you when it is missing.
+installs Python 3.14 for you when it is missing. steersync is pure Python: one wheel runs on
+macOS (Apple Silicon and Intel), Linux and Windows, and CI installs it on each before it is
+published.
 
 ```bash
 uv tool install --python 3.14 "steersync[mcp]"
@@ -177,16 +179,23 @@ kept per user so that a cloned repository cannot inject permission rules) and
 are synced with the agent). Every path above comes from
 the Kiro configuration scopes documentation; a new kind of content is one YAML block.
 
-## Verifying a release
+## Releases
 
-Every [GitHub release](https://github.com/SCGIS-Wales/steersync/releases) carries the wheel,
-the sdist and a `SHA256SUMS` file, with signed build provenance, and the same files are
-published to [PyPI](https://pypi.org/project/steersync/) through trusted publishing.
+Every pull request merged to `main` is released automatically: to
+[PyPI](https://pypi.org/project/steersync/) through trusted publishing, and as a
+[GitHub release](https://github.com/SCGIS-Wales/steersync/releases) with the wheel, the sdist,
+a `SHA256SUMS` file and signed build provenance. Each release page lists its install commands.
+
+To install a release from GitHub, for example on a machine that cannot reach PyPI:
 
 ```bash
 VERSION=0.12.1
-uv tool install "steersync[mcp] @ https://github.com/SCGIS-Wales/steersync/releases/download/v${VERSION}/steersync-${VERSION}-py3-none-any.whl"
+BASE="https://github.com/SCGIS-Wales/steersync/releases/download/v${VERSION}"
+curl -LO "${BASE}/steersync-${VERSION}-py3-none-any.whl" -LO "${BASE}/SHA256SUMS"
+# or: wget "${BASE}/steersync-${VERSION}-py3-none-any.whl" "${BASE}/SHA256SUMS"
+shasum -a 256 --check --ignore-missing SHA256SUMS
 gh attestation verify "steersync-${VERSION}-py3-none-any.whl" --repo SCGIS-Wales/steersync
+uv tool install --python 3.14 "steersync[mcp] @ ./steersync-${VERSION}-py3-none-any.whl"
 ```
 
 ## Security
