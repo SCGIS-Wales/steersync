@@ -10,13 +10,14 @@ import re
 from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from steersync.errors import ConfigError
+from steersync.progress import Phase
 from steersync.schema.frontmatter import FieldSpec
 
 ENV_CONFIG = "STEERSYNC_CONFIG"
@@ -642,6 +643,71 @@ class FleetConfig(_Strict):
     include_global: bool = False
 
 
+PUSH_PHASES: tuple[Phase, ...] = ("lint", "refresh", "commit", "transfer", "merge-request")
+PULL_PHASES: tuple[Phase, ...] = ("refresh", "apply")
+_Seconds = Annotated[float, Field(gt=0, le=86_400)]
+_Weight = Annotated[float, Field(gt=0, le=1000)]
+
+
+def _in_phase_order(
+    weights: dict[Phase, float], phases: tuple[Phase, ...], action: str
+) -> dict[Phase, float]:
+    unknown = [name for name in weights if name not in phases]
+    if unknown:
+        msg = f"ui.progress.weights.{action} has no phase {', '.join(unknown)}"
+        raise ValueError(msg)
+    return {phase: weights[phase] for phase in phases if phase in weights}
+
+
+class ProgressWeights(_Strict):
+    """How much of a run each phase is; the key order is the order the phases run in."""
+
+    push: dict[Phase, _Weight] = {
+        "lint": 5,
+        "refresh": 15,
+        "commit": 5,
+        "transfer": 55,
+        "merge-request": 20,
+    }
+    pull: dict[Phase, _Weight] = {"refresh": 60, "apply": 40}
+
+    @field_validator("push")
+    @classmethod
+    def _push(cls, value: dict[Phase, float]) -> dict[Phase, float]:
+        return _in_phase_order(value, PUSH_PHASES, "push")
+
+    @field_validator("pull")
+    @classmethod
+    def _pull(cls, value: dict[Phase, float]) -> dict[Phase, float]:
+        return _in_phase_order(value, PULL_PHASES, "pull")
+
+
+class UiProgressConfig(_Strict):
+    """Progress bars of push and pull."""
+
+    # Learn the expected duration of each phase per remote host (a moving average).
+    learn: bool = True
+    weights: ProgressWeights = ProgressWeights()
+    # A phase that git does not measure moves by time against these, up to 90 percent.
+    expected_seconds: dict[Phase, _Seconds] = {
+        "lint": 1,
+        "refresh": 3,
+        "commit": 1,
+        "transfer": 5,
+        "merge-request": 2,
+        "apply": 1,
+    }
+
+
+class UiConfig(_Strict):
+    """The terminal interface."""
+
+    # auto: the full screen application on a terminal, the plain table otherwise.
+    mode: Literal["auto", "tui", "plain"] = "auto"
+    theme: str = Field(default="textual-dark", min_length=1, max_length=64)
+    progress: UiProgressConfig = UiProgressConfig()
+
+
 class HookConfig(_Strict):
     strict: bool = False
     timeout_seconds: int = Field(default=60, ge=5, le=3600)
@@ -669,6 +735,7 @@ class Config(_Strict):
     lint: LintConfig = LintConfig()
     kiro: KiroConfig = KiroConfig()
     ux: UxConfig = UxConfig()
+    ui: UiConfig = UiConfig()
     setup: SetupConfig = SetupConfig()
     hook: HookConfig = HookConfig()
     logging: LoggingConfig = LoggingConfig()

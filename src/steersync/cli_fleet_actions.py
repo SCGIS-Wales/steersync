@@ -5,16 +5,18 @@ and ask once. The interactive overview uses questionary; every prompt goes throu
 :class:`Prompts` value, so the flows are tested with scripted answers.
 """
 
+import itertools
 import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import NamedTuple
 
 import click
 
-from steersync import backups, fleet, fleet_plan, plan_flow, plan_select, registry
+from steersync import backups, fleet, fleet_plan, plan_flow, plan_select, progress_ui, registry
 from steersync.cli_fleet import EXIT_PARTIAL, global_option, wants_global
 from steersync.cli_fleet import fleet as fleet_group
 from steersync.cli_options import plan_options
@@ -24,6 +26,7 @@ from steersync.errors import SteersyncError
 from steersync.fleet import FleetReport, Outcome, RepoStatus
 from steersync.paths import backup_root, registry_path
 from steersync.plan import Plan, pending, run_steps
+from steersync.progress import OnTick
 from steersync.retry import RetryEvent
 
 
@@ -130,6 +133,11 @@ repo_option = click.option(
 )
 
 
+def _quiet() -> bool:
+    context = click.get_current_context(silent=True)
+    return bool(context is not None and context.find_root().params.get("quiet"))
+
+
 def _machine_config() -> Config:
     try:
         return load_config(workspace_root=None, env=os.environ)
@@ -157,13 +165,27 @@ def _run_fleet(
         return
     home = str(Path.home())
     sink: list[Outcome] = []
-    plan = fleet_plan.build_fleet_plan(
-        action, rows, os.environ, sink=sink, overwrite=overwrite, home=home
-    )
     as_json = bool(plan_flags.get("as_json"))
+    config = _machine_config()
+    started = itertools.count(1)
+    total = 0  # steps in the plan, known once it is built
+
+    def open_bar(verb: fleet_plan.Action, path: str) -> AbstractContextManager[OnTick | None]:
+        return progress_ui.command_bar(
+            config,
+            verb,
+            label=f"{next(started)} of {total} {path}",
+            quiet=_quiet(),
+            as_json=as_json,
+        )
+
+    plan = fleet_plan.build_fleet_plan(
+        action, rows, os.environ, sink=sink, overwrite=overwrite, home=home, open_bar=open_bar
+    )
+    total = len(plan.steps)
     result = run_plan(
         plan,
-        _machine_config(),
+        config,
         plan_flags,
         notes=fleet_plan.skipped(action, rows, home),
         report=lambda _results, _backup: _summary(sink, as_json=as_json),

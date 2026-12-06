@@ -573,6 +573,50 @@ def test_timeout_kills_the_whole_process_group(
         pytest.fail("the child of the timed out command is still running")
 
 
+@posix_only
+def test_timeout_kills_the_process_group_while_streaming(config: Config, tmp_path: Path) -> None:
+    """With a progress listener the timeout still ends git and its children."""
+    import os
+    import time as time_module
+
+    pid_file = tmp_path / "child.pid"
+    fake_git = tmp_path / "git"
+    fake_git.write_text(
+        "#!/bin/sh\nprintf 'Writing objects:  50%% (1/2)\\r' >&2\n"
+        f"sleep 60 &\necho $! > {pid_file}\nwait\n"
+    )
+    fake_git.chmod(0o755)
+    slow = config.model_copy(
+        update={"git": config.git.model_copy(update={"binary": str(fake_git)})}
+    )
+    seen: list[tuple[str, float]] = []
+    with pytest.raises(GitError, match="timed out"):
+        gitops.run_git(slow, ["push"], timeout=1, on_progress=lambda s, f: seen.append((s, f)))
+    assert seen == [("Writing objects", 0.5)]
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time_module.sleep(0.1)
+    else:
+        os.kill(child, 9)
+        pytest.fail("the child of the timed out command is still running")
+
+
+@posix_only
+def test_timeout_after_git_closed_its_error_output(config: Config, tmp_path: Path) -> None:
+    fake_git = tmp_path / "git"
+    fake_git.write_text("#!/bin/sh\nexec 2>&-\nsleep 30\n")
+    fake_git.chmod(0o755)
+    slow = config.model_copy(
+        update={"git": config.git.model_copy(update={"binary": str(fake_git)})}
+    )
+    with pytest.raises(GitError, match="timed out"):
+        gitops.run_git(slow, ["fetch"], timeout=1, on_progress=lambda s, f: None)
+
+
 def test_default_ssh_command_fails_fast() -> None:
     env = gitops.git_environment({"PATH": "/usr/bin"})
     assert "ConnectTimeout=" in env["GIT_SSH_COMMAND"]

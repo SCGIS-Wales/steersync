@@ -39,6 +39,15 @@ Keep a Changelog and the project uses semantic versioning.
   of strings (`mcp-shape`).
 - `chat.notificationSound` and `chat.startFullscreen` are global only keys in a workspace
   `cli.json`, as the Kiro settings reference marks them.
+- `steersync push` and `steersync pull` show a progress bar on a terminal, with the real
+  percentages that `git --progress` reports for the refresh and the transfer, and the time
+  left. `--quiet`, `--json` and output that is not a terminal turn it off. `fleet push` and
+  `fleet pull` show one bar per repository, labelled `2 of 5 ~/code/app`.
+- A run is a fixed sequence of weighted phases (`ui.progress.weights`). A phase that git
+  does not measure moves by time against `ui.progress.expected_seconds`, up to 90 percent,
+  then waits. With `ui.progress.learn` the expected durations become a moving average per
+  central host in `$XDG_STATE_HOME/steersync/timings.json`. The bar never goes backwards.
+- New `ui` configuration section: `ui.mode`, `ui.theme` and `ui.progress`.
 
 ### Changed
 
@@ -47,6 +56,10 @@ Keep a Changelog and the project uses semantic versioning.
 - The Kiro session hook (`steersync pull --quiet --best-effort`) prints at most
   `hook.max_output_chars` (3,000) characters, because Kiro CLI 3.6 passes only the start of
   longer hook output to the agent.
+- The MCP server reports push and pull progress as a percentage of 100, sent only when it
+  grows, instead of three or four numbered steps.
+- `sync.push` and `sync.pull` take `on_tick` (typed `progress.Tick` events) instead of
+  `progress`. git push, fetch and clone stream their progress when someone listens.
 
 ### Fixed
 

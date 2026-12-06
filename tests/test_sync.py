@@ -7,6 +7,7 @@ from steersync import gitops, paths, sync
 from steersync.config import Config, load_config
 from steersync.errors import ConfigError, LintError, SyncConflictError
 from steersync.paths import global_lock_path, global_steering_dir
+from steersync.progress import Tick, load_timings
 from tests.conftest import (
     GLOBAL_DOC,
     PROJECT_DOC,
@@ -383,3 +384,71 @@ def test_push_blocks_only_on_secrets_and_names_them(
     assert "steering/leak00.md" in message
     assert "[forbidden-gitlab-token]" in message
     assert "and 2 more" in message
+
+
+def test_push_ticks_are_ordered_and_end_at_one(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    steering = project / ".kiro" / "steering"
+    steering.mkdir(parents=True)
+    (steering / "n.md").write_text("# N\n\nText.\n", encoding="utf-8")
+    ticks: list[Tick] = []
+    result = sync.push(config, workspace_root=project, env=env, on_tick=ticks.append)
+    assert result.status == "pushed"
+    phases = list(dict.fromkeys(t.phase for t in ticks))
+    assert phases == ["lint", "refresh", "commit", "transfer", "merge-request"]
+    assert ticks[-1] == Tick("merge-request", 1.0, f"pushed {result.branch}")
+    assert ("transfer", 1.0) in {(t.phase, t.fraction) for t in ticks}
+    assert all(t.fraction is None or 0.0 <= t.fraction <= 1.0 for t in ticks)
+
+
+def test_push_with_nothing_to_do_still_ends(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    ticks: list[Tick] = []
+    result = sync.push(config, workspace_root=project, env=env, on_tick=ticks.append)
+    assert result.status == "nothing-to-push"
+    assert ticks == [Tick("merge-request", 1.0, result.message)]
+
+
+def test_pull_ticks_end_at_one(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    ticks: list[Tick] = []
+    sync.pull(config, workspace_root=project, env=env, on_tick=ticks.append)
+    assert list(dict.fromkeys(t.phase for t in ticks)) == ["refresh", "apply"]
+    assert ticks[0] == Tick("refresh", None, "refreshing the central repository")
+    applying = [t.fraction for t in ticks if t.phase == "apply"]
+    assert applying == [0.0, 0.5, 1.0]
+    assert ticks[-1].message == "applied 2 change(s)"
+
+
+def test_runs_learn_phase_timings(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    sync.pull(config, workspace_root=project, env=env)
+    timings = load_timings(paths.timings_path(env))
+    assert set(timings) == {"local:refresh", "local:apply"}
+    expected = sync.expected_seconds(config, env)
+    assert expected["refresh"] == timings["local:refresh"]
+    assert expected["lint"] == config.ui.progress.expected_seconds["lint"]
+
+
+def test_learning_can_be_switched_off(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    progress = config.ui.progress.model_copy(update={"learn": False})
+    quiet = config.model_copy(update={"ui": config.ui.model_copy(update={"progress": progress})})
+    sync.pull(quiet, workspace_root=project, env=env)
+    assert not paths.timings_path(env).exists()
+    assert sync.expected_seconds(quiet, env) == dict(quiet.ui.progress.expected_seconds)
+
+
+def test_refresh_central_reports_refresh_ticks(
+    config: Config, env: dict[str, str], central: Path
+) -> None:
+    ticks: list[Tick] = []
+    with sync.central_lock(config, env, str(central)):
+        sync.refresh_central(config, env, str(central), on_tick=ticks.append)
+    assert ticks[0] == Tick("refresh", None, "refreshing the central repository")
+    assert {t.phase for t in ticks} == {"refresh"}

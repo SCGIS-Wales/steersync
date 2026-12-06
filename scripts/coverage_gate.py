@@ -15,6 +15,7 @@ from pathlib import Path
 GATES: tuple[tuple[str, float, float], ...] = (
     ("src/steersync/interaction.py", 95.0, 90.0),
     ("src/steersync/plan*.py", 95.0, 90.0),
+    ("src/steersync/progress.py", 95.0, 90.0),
     ("src/steersync/cli_options.py", 95.0, 90.0),
     ("src/steersync/fixes/*.py", 95.0, 90.0),
     ("src/steersync/schema/*.py", 95.0, 90.0),

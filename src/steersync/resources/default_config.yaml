@@ -236,6 +236,22 @@ ux:
   remember_selection: true      # preselect the last accepted steps (setup.last)
   show_undo_hint: true          # end with "Undo with: steersync restore <backup id>"
 
+# The terminal interface: progress bars of push and pull.
+ui:
+  mode: auto            # auto | tui | plain
+  theme: textual-dark   # any Textual theme name
+  progress:
+    # Learn how long each phase takes per remote host, as a moving average kept in
+    # $XDG_STATE_HOME/steersync/timings.json.
+    learn: true
+    # How much of a run each phase is, in the order the phases run.
+    weights:
+      push: {lint: 5, refresh: 15, commit: 5, transfer: 55, merge-request: 20}
+      pull: {refresh: 60, apply: 40}
+    # A phase that git does not measure moves by time against these, up to 90 percent
+    # of the phase, then waits for the phase to end.
+    expected_seconds: {lint: 1, refresh: 3, commit: 1, transfer: 5, merge-request: 2, apply: 1}
+
 fleet:
   # How deep `steersync fleet scan` looks below each root for git repositories.
   scan_max_depth: 4

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict
 from steersync import gitops, sync
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
+from steersync.progress import OnTick
 from steersync.registry import is_work_tree
 from steersync.retry import RetryEvent
 from steersync.steering import file_digest
@@ -484,7 +485,13 @@ def _outcome(
     return Outcome.model_validate({**fields, "status": status, "detail": detail, **extra})
 
 
-def push_one(row: RepoStatus, env: Mapping[str, str], *, dry_run: bool = False) -> Outcome:
+def push_one(
+    row: RepoStatus,
+    env: Mapping[str, str],
+    *,
+    dry_run: bool = False,
+    on_tick: OnTick | None = None,
+) -> Outcome:
     """Lint and push one repository; failures are returned, never raised."""
     reason = push_reason(row)
     if reason is not None:
@@ -493,12 +500,19 @@ def push_one(row: RepoStatus, env: Mapping[str, str], *, dry_run: bool = False) 
         if row.is_global():
             config = load_config(workspace_root=None, env=env)
             result = sync.push(
-                config, workspace_root=Path.home(), env=env, scope="global", dry_run=dry_run
+                config,
+                workspace_root=Path.home(),
+                env=env,
+                scope="global",
+                dry_run=dry_run,
+                on_tick=on_tick,
             )
         else:
             root = Path(row.path)
             config = load_config(workspace_root=root, env=env)
-            result = sync.push(config, workspace_root=root, env=env, dry_run=dry_run)
+            result = sync.push(
+                config, workspace_root=root, env=env, dry_run=dry_run, on_tick=on_tick
+            )
     except SteersyncError as exc:
         return _outcome(row, "push", "failed", str(exc), rerun=_rerun(row, "push"))
     except Exception as exc:
@@ -516,7 +530,12 @@ def push_one(row: RepoStatus, env: Mapping[str, str], *, dry_run: bool = False) 
 
 
 def pull_one(
-    row: RepoStatus, env: Mapping[str, str], *, overwrite: bool = False, dry_run: bool = False
+    row: RepoStatus,
+    env: Mapping[str, str],
+    *,
+    overwrite: bool = False,
+    dry_run: bool = False,
+    on_tick: OnTick | None = None,
 ) -> Outcome:
     """Pull one repository; ``overwrite`` replaces local edits after a verified backup."""
     reason = pull_reason(row)
@@ -532,6 +551,7 @@ def pull_one(
                 include_workspace=False,
                 force=overwrite,
                 dry_run=dry_run,
+                on_tick=on_tick,
             )
         else:
             root = Path(row.path)
@@ -543,6 +563,7 @@ def pull_one(
                 include_global=False,
                 force=overwrite,
                 dry_run=dry_run,
+                on_tick=on_tick,
             )
     except SteersyncError as exc:
         return _outcome(row, "pull", "failed", str(exc), rerun=_rerun(row, "pull"))

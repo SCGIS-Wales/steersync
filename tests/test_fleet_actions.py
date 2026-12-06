@@ -249,3 +249,58 @@ def _recorder(step_id: str, applied: list[list[str]]) -> Any:
         return StepResult(step_id, True, "recorded")
 
     return apply
+
+
+def test_fleet_steps_run_inside_a_progress_bar(fleet_env: dict[str, Path]) -> None:
+    import contextlib
+    import os
+
+    from steersync import registry
+    from steersync.paths import registry_path
+    from steersync.plan import run_steps
+    from steersync.progress import Tick
+
+    entries = registry.load(registry_path(os.environ)).paths()
+    rows = fleet.collect(entries, os.environ).repositories
+    opened: list[tuple[str, str]] = []
+    ticks: list[Tick] = []
+
+    @contextlib.contextmanager
+    def open_bar(action: fleet_plan.Action, path: str) -> Any:
+        opened.append((action, path))
+        yield ticks.append
+
+    ahead = str(fleet_env["ahead"].resolve())
+    behind = str(fleet_env["behind"].resolve())
+    runs: list[tuple[fleet_plan.Action, str]] = [("push", ahead), ("pull", behind)]
+    for action, path in runs:
+        sink: list[Any] = []
+        plan = fleet_plan.build_fleet_plan(action, rows, os.environ, sink=sink, open_bar=open_bar)
+        results = run_steps(plan, [f"{action}:{path}"])
+        assert [r.ok for r in results] == [True], results
+    assert opened == [("push", ahead), ("pull", behind)]
+    assert ("merge-request", 1.0) in {(t.phase, t.fraction) for t in ticks}
+    assert ticks[-1].phase == "apply"
+    assert ticks[-1].fraction == 1.0
+
+
+def test_fleet_bars_are_numbered(
+    fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextlib
+
+    from steersync import progress_ui
+
+    labels: list[str | None] = []
+
+    def command_bar(config: Any, action: str, *, label: str | None = None, **_: Any) -> Any:
+        labels.append(label)
+        return contextlib.nullcontext(None)
+
+    monkeypatch.setattr(progress_ui, "command_bar", command_bar)
+    result = CliRunner().invoke(main, ["fleet", "pull", "--all", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert labels
+    assert all(
+        label is not None and label.startswith(f"{n} of ") for n, label in enumerate(labels, 1)
+    )

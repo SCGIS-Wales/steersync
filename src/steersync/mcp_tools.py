@@ -8,7 +8,7 @@ server turns into an ``isError`` tool result the agent can read.
 """
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,9 +19,11 @@ from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.lint import lint_paths, lint_workspace, merge_reports
 from steersync.paths import global_collection_dir, kiro_home, workspace_collection_dir
+from steersync.progress import OnTick
 from steersync.steering import ChangePlan, FileSpec
 
-Progress = sync.Progress
+# Builds the tick listener of one run from its phase weights and expected seconds.
+Progress = Callable[[Mapping[str, float], Mapping[str, float]], OnTick]
 MISSING_MCP_EXTRA = (
     "the MCP server needs the optional mcp dependency; run it with "
     "'uvx --from \"steersync[mcp]\" steersync mcp' or install 'steersync[mcp]'"
@@ -193,6 +195,12 @@ def load(cwd: str | None) -> tuple[Config, Path | None]:
     return config, root
 
 
+def _listener(progress: Progress | None, config: Config, action: sync.Action) -> OnTick | None:
+    if progress is None:
+        return None
+    return progress(sync.phase_weights(config, action), sync.expected_seconds(config, os.environ))
+
+
 def _require_repo(root: Path | None) -> Path:
     if root is None:
         raise SteersyncError("not inside a git repository; pass cwd for the project")
@@ -214,7 +222,7 @@ def pull(
         force=force,
         dry_run=dry_run,
         collections=collections,
-        progress=progress,
+        on_tick=_listener(progress, config, "pull"),
     )
     scopes: dict[str, dict[str, CollectionPull]] = {}
     for item in result.results:
@@ -241,7 +249,7 @@ def push(
         dry_run=dry_run,
         message=message,
         collections=collections,
-        progress=progress,
+        on_tick=_listener(progress, config, "push"),
     )
     return PushReport(
         status=result.status,

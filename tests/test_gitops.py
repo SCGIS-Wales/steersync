@@ -1,5 +1,6 @@
 import base64
 import getpass
+import threading
 from pathlib import Path
 
 import pytest
@@ -467,3 +468,138 @@ def test_token_header_matches_only_the_central_host(
     expected = "Authorization: Basic " + base64.b64encode(b"oauth2:glpat-test-only").decode()
     assert header_for("https://gitlab.example.com/acme/other.git") == expected
     assert header_for("https://elsewhere.example.com/acme/other.git") == ""
+
+
+def test_split_progress_handles_carriage_returns() -> None:
+    lines, rest = gitops.split_progress(
+        "Writing objects:  10% (1/10)\rWriting objects:  20% (2/10)\rWri"
+    )
+    assert lines == ["Writing objects:  10% (1/10)", "Writing objects:  20% (2/10)"]
+    assert rest == "Wri"
+    assert gitops.split_progress("a\r\nb\n\n") == (["a", "b"], "")
+    assert gitops.split_progress("") == ([], "")
+
+
+def _clone_with_commit(
+    config: Config, central: Path, tmp_path: Path, git_env: dict[str, str]
+) -> Path:
+    clone = tmp_path / "cache" / "repo"
+    gitops.ensure_cache_clone(config, url=str(central), cache_dir=clone, env=git_env)
+    gitops.create_branch(config, clone, "p", "origin/main", env=git_env)
+    (clone / "global" / "new.md").write_text("# New\n", encoding="utf-8")
+    gitops.commit_paths(
+        config,
+        clone,
+        paths=["global"],
+        message="new",
+        author_name="a",
+        author_email="a@b",
+        env=git_env,
+    )
+    return clone
+
+
+def test_push_reports_progress(
+    config: Config, central: Path, tmp_path: Path, env: dict[str, str]
+) -> None:
+    git_env = gitops.git_environment(env)
+    clone = _clone_with_commit(config, central, tmp_path, git_env)
+    seen: list[tuple[str, float]] = []
+    threads: set[int] = set()
+
+    def on_progress(stage: str, fraction: float) -> None:
+        seen.append((stage, fraction))
+        threads.add(threading.get_ident())
+
+    result, _ = gitops.push_branch(
+        config,
+        clone,
+        url=str(central),
+        branch="p",
+        push_options=[],
+        env=git_env,
+        on_progress=on_progress,
+    )
+    assert ("Writing objects", 1.0) in seen
+    assert threads == {threading.get_ident()}  # reported on the calling thread
+    assert "Writing objects" in result.stderr
+    assert gitops.remote_branch_exists(config, str(central), "p", env=git_env)
+
+
+def test_fetch_reports_progress(
+    config: Config, central: Path, tmp_path: Path, env: dict[str, str]
+) -> None:
+    git_env = gitops.git_environment(env)
+    behind = tmp_path / "behind"
+    gitops.ensure_cache_clone(config, url=str(central), cache_dir=behind, env=git_env)
+    clone = _clone_with_commit(config, central, tmp_path, git_env)
+    git("push", "-q", str(central), "p:main", cwd=clone, env=env)
+    seen: list[tuple[str, float]] = []
+    gitops.ensure_cache_clone(
+        config,
+        url=str(central),
+        cache_dir=behind,
+        env=git_env,
+        on_progress=lambda s, f: seen.append((s, f)),
+    )
+    assert seen
+    assert all(0.0 <= fraction <= 1.0 for _, fraction in seen)
+    assert (behind / "global" / "new.md").is_file()
+
+
+def test_clone_with_progress_still_clones(
+    config: Config, central: Path, tmp_path: Path, env: dict[str, str]
+) -> None:
+    cache = tmp_path / "fresh"
+    gitops.ensure_cache_clone(
+        config,
+        url=str(central),
+        cache_dir=cache,
+        env=gitops.git_environment(env),
+        on_progress=lambda s, f: None,
+    )
+    assert (cache / "global" / "steering" / "rules.md").is_file()
+
+
+def test_failure_text_survives_streaming(tmp_path: Path, env: dict[str, str]) -> None:
+    with pytest.raises(GitError, match="ls-remote failed"):
+        gitops.run_git(
+            Config(),
+            ["ls-remote", str(tmp_path / "missing")],
+            env=gitops.git_environment(env),
+            on_progress=lambda s, f: None,
+        )
+
+
+def test_a_failing_progress_callback_never_breaks_git(
+    config: Config, central: Path, tmp_path: Path, env: dict[str, str]
+) -> None:
+    git_env = gitops.git_environment(env)
+    clone = _clone_with_commit(config, central, tmp_path, git_env)
+
+    def broken(stage: str, fraction: float) -> None:
+        raise RuntimeError("display went away")
+
+    result, _ = gitops.push_branch(
+        config,
+        clone,
+        url=str(central),
+        branch="p",
+        push_options=[],
+        env=git_env,
+        on_progress=broken,
+    )
+    assert result.returncode == 0
+
+
+def test_streaming_passes_stdin_and_reads_stdout(config: Config, env: dict[str, str]) -> None:
+    seen: list[tuple[str, float]] = []
+    result = gitops.run_git(
+        config,
+        ["hash-object", "--stdin"],
+        env=gitops.git_environment(env),
+        stdin="hello\n",
+        on_progress=lambda s, f: seen.append((s, f)),
+    )
+    assert result.stdout.strip() == "ce013625030ba8dba906f756967f9e9ca394464a"
+    assert seen == []

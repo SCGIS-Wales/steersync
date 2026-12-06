@@ -178,6 +178,9 @@ reason: missing, unconfigured, error, offline, or nothing to do.
 Each repository is handled exactly as `steersync push` or `steersync pull` would handle it
 there, with its own configuration, so each push gets its own proposal branch and merge
 request. Repositories run one after another; a failure is recorded and the next one starts.
+On a terminal each repository shows a progress bar on standard error, labelled
+`2 of 5 ~/code/app`, with the real percentages git reports (see
+[Progress](configuration.md#progress)).
 The summary lists done, skipped and failed rows, each failure with the command to rerun it
 in that repository. Ctrl-C stops at once: the repository in progress and the ones after it
 are listed as skipped (interrupted), the summary is printed and the exit code is 130. Files

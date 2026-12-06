@@ -71,6 +71,16 @@ kiro:
   min_cli_version: "3.1.0"      # hooks whose trigger needs a newer kiro-cli get a warning
   verified_cli_version: "3.8.1" # a newer kiro-cli is reported by doctor --kiro as information
 
+ui:
+  mode: auto                    # auto | tui | plain
+  theme: textual-dark
+  progress:
+    learn: true                 # learn phase durations per remote host
+    weights:
+      push: {lint: 5, refresh: 15, commit: 5, transfer: 55, merge-request: 20}
+      pull: {refresh: 60, apply: 40}
+    expected_seconds: {lint: 1, refresh: 3, commit: 1, transfer: 5, merge-request: 2, apply: 1}
+
 sync:
   prune: true
   strict_pull: false
