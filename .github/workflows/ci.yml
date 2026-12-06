@@ -161,12 +161,21 @@ jobs:
         run: |
           git config --global user.name "CI"
           git config --global user.email "ci@example.com"
-      - name: Put temp files on the D drive
+      - name: Speed up the Windows runner
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           # The tests make many small files and git processes, which is slow on hosted
-          # Windows runners (actions/runner-images#7320); D: is faster than the C: default.
+          # Windows runners (actions/runner-images#7320). The runner is a throwaway VM:
+          # keep Defender's real-time scan off the workspace, the temp folder, git and
+          # Python (best effort: some images refuse), and put temp files on D:, which is
+          # faster than the C: default.
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP -ErrorAction Stop
+            Add-MpPreference -ExclusionProcess git.exe, python.exe -ErrorAction Stop
+          } catch {
+            Write-Warning "Defender exclusions not applied: $_"
+          }
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Run tests with coverage
