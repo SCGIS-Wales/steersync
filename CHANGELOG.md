@@ -5,6 +5,8 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-06
+
 ### Added
 
 - Each release carries an SBOM, `steersync-X.Y.Z.cdx.json` (CycloneDX 1.5 from `uv.lock`), checksummed and attested with the wheel and sdist. CONTRIBUTING.md documents the checks before PyPI and a yank policy.
