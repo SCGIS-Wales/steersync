@@ -15,8 +15,18 @@ _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
+# Masked with their label kept: an HTTP authorization header (the token header git sends
+# when git.https_token_auth is on) and any value git reads from GIT_CONFIG_VALUE_<n>.
+_LABELLED_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(authorization:\s*[A-Za-z]+\s+)\S+", re.IGNORECASE),
+    re.compile(r"(GIT_CONFIG_VALUE_\d+=)\S+"),
+)
+
+
 def redact(text: str) -> str:
     """Mask credential like substrings before they reach any log sink."""
+    for labelled in _LABELLED_PATTERNS:
+        text = labelled.sub(r"\1***", text)
     for pattern in _REDACT_PATTERNS:
         text = pattern.sub("***", text)
     return text

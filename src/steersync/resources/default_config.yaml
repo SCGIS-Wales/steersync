@@ -31,6 +31,13 @@ git:
   retries: 2
   retry_backoff_seconds: 2.0
   retry_max_backoff_seconds: 30.0
+  # Authenticate git over HTTPS with the token in gitlab.token_env (scope api or
+  # write_repository). The token goes to the central host only, as an HTTP header set
+  # through the environment; it never appears on a command line. Off by default: git
+  # then uses its own credential helper.
+  https_token_auth: false
+  # Time limit of the git ls-remote that steersync doctor runs against the central host.
+  probe_timeout_seconds: 15
 
 branch:
   # Proposal branch on the central repository. Placeholders: {project} (slug of the

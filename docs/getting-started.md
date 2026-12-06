@@ -34,7 +34,9 @@ steersync setup
 ```
 
 uv installs Python 3.14 when it is missing. Authentication uses your existing git setup (SSH
-key or credential helper); steersync never asks for or stores a password. setup asks for the
+key or credential helper); steersync never asks for or stores a password. Both SSH and HTTPS
+addresses work. Without a credential helper, an HTTPS address can use the token in
+`GITLAB_TOKEN` instead (see [Token authentication over HTTPS](https://github.com/SCGIS-Wales/steersync/blob/main/docs/configuration.md#token-authentication-over-https)). setup asks for the
 central repository (paste its GitLab address), confirms the branch with git, saves the
 configuration for every repository on the machine, registers the MCP server and the session
 hook in `~/.kiro` without disturbing anything already there, and prepares the repository you
@@ -147,8 +149,8 @@ sessions are never synced.
 | Overwrite your local edits with the central copy | `steersync pull --force`. |
 | See every repository at once | `steersync fleet` (see [Working across many repositories](https://github.com/SCGIS-Wales/steersync/blob/main/docs/fleet.md#working-across-many-repositories)). |
 
-If something looks wrong, `steersync doctor` shows the configuration, the remote, the
-project slug, every directory and the Kiro CLI harness.
+If something looks wrong, `steersync doctor` shows the configuration, the remote and how git
+reaches it, the project slug, every directory and the Kiro CLI harness.
 
 ## Troubleshooting
 
@@ -156,6 +158,9 @@ project slug, every directory and the Kiro CLI harness.
 |---|---|
 | `the central repository ... has no branch 'main'` | The GitLab project has no commit yet. Create it with a README, or set `remote.default_branch`. |
 | git operations time out, `ssh: connect to host gitlab.com port 22` | The network blocks SSH on port 22. GitLab.com also serves SSH on port 443: set `url: ssh://git@altssh.gitlab.com:443/<group>/<project>.git` and add `altssh.gitlab.com` to `allowed_hosts` (accept its host key once with `ssh -T -p 443 git@altssh.gitlab.com`; it is the same key as `gitlab.com`). HTTPS with a credential helper works too. |
+| `git has no credential for <host>` | The remote is HTTPS and git found no credential. Sign in once through a git credential helper, or set `git.https_token_auth: true` and export `GITLAB_TOKEN`. |
+| `the token in $GITLAB_TOKEN was refused` | The token has expired or lacks the `api` or `write_repository` scope. Create a new one. |
+| `no SSH key was accepted by <host>` | Load your key with `ssh-add`, or switch to the HTTPS address the message names. |
 | `remote host ... is not in remote.allowed_hosts` | Add the host of `remote.url` to `allowed_hosts`. |
 | The first pull reports a file as locally modified | Your copy differs from the merged one, for example a file still tracked by the project in an older version. Compare, then `steersync pull --force` to take the central copy or `steersync push` to propose yours. |
 | `push` stops with "possible secret(s)" | A file matches a secret pattern or `mcp.json` holds a literal value. Remove it (use `${VAR}` in `mcp.json`), or pass `--no-lint` if it is not a secret. Other lint errors are reported and never stop a push. |

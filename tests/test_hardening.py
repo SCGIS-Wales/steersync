@@ -650,3 +650,183 @@ def test_error_message_drops_git_advice(
     with pytest.raises(GitError) as raised:
         gitops.run_git(config, ["fetch"], retries=0)
     assert str(raised.value) == "git fetch failed (128): ERROR: Repository not found."
+
+
+# --- token authentication over HTTPS: the token never leaves the environment --------------
+
+TEST_TOKEN = "glpat-only-for-tests-0123456789"
+
+
+def _token_config(tmp_path: Path, env: dict[str, str], url: str) -> Config:
+    path = tmp_path / "token.yaml"
+    path.write_text(
+        f"remote:\n  url: {url}\ngit:\n  https_token_auth: true\n  retry_backoff_seconds: 0\n"
+        "  retry_max_backoff_seconds: 0\n",
+        encoding="utf-8",
+    )
+    return load_config(env=env, explicit=path)
+
+
+def _secrets() -> tuple[str, ...]:
+    import base64
+
+    return (TEST_TOKEN, base64.b64encode(f"oauth2:{TEST_TOKEN}".encode()).decode())
+
+
+def test_token_reaches_git_only_through_the_environment(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _token_config(tmp_path, env, "https://gitlab.example.com/acme/central.git")
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_execute(command: Any, *, env: Any, **_: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((list(command), dict(env)))
+        return subprocess.CompletedProcess(list(command), 0, "", "")
+
+    monkeypatch.setattr(gitops, "_execute", fake_execute)
+    caplog.set_level(logging.DEBUG)
+    git_env = {**gitops.git_environment(env, hooks_dir=tmp_path), "GITLAB_TOKEN": TEST_TOKEN}
+    gitops.run_git(
+        config,
+        ["ls-remote", "--heads", "--", "https://gitlab.example.com/acme/central.git"],
+        env=git_env,
+    )
+    ((command, child_env),) = seen
+    assert child_env["GIT_CONFIG_COUNT"] == "2"
+    assert child_env["GIT_CONFIG_KEY_0"] == "core.hooksPath"
+    assert child_env["GIT_CONFIG_KEY_1"] == "http.https://gitlab.example.com/.extraHeader"
+    assert child_env["GIT_CONFIG_VALUE_1"] == f"Authorization: Basic {_secrets()[1]}"
+    assert child_env["GIT_TRACE_REDACT"] == "1"
+    for secret in _secrets():
+        assert not any(secret in arg for arg in command)
+        assert secret not in caplog.text
+    # The caller's mapping is not changed, so the header is never added twice.
+    assert "GIT_CONFIG_VALUE_1" not in git_env
+
+
+@pytest.mark.parametrize(
+    ("enabled", "url", "token"),
+    [
+        (False, "https://gitlab.example.com/acme/central.git", TEST_TOKEN),
+        (True, "git@gitlab.example.com:acme/central.git", TEST_TOKEN),
+        (True, "https://gitlab.example.com/acme/central.git", ""),
+    ],
+)
+def test_no_header_unless_opted_in_over_https_with_a_token(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    url: str,
+    token: str,
+) -> None:
+    config = _token_config(tmp_path, env, url)
+    config = config.model_copy(
+        update={"git": config.git.model_copy(update={"https_token_auth": enabled})}
+    )
+    seen: list[dict[str, str]] = []
+
+    def fake_execute(command: Any, *, env: Any, **_: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(dict(env))
+        return subprocess.CompletedProcess(list(command), 0, "", "")
+
+    monkeypatch.setattr(gitops, "_execute", fake_execute)
+    gitops.run_git(config, ["--version"], env={**env, "GITLAB_TOKEN": token})
+    assert not any(value.startswith("Authorization") for value in seen[0].values())
+
+
+def test_refused_credentials_explain_themselves_and_are_not_retried(
+    tmp_path: Path,
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _token_config(tmp_path, env, "https://gitlab.example.com/acme/central.git")
+    calls: list[int] = []
+
+    def fake_execute(command: Any, **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(1)
+        stderr = (
+            f"remote: HTTP Basic: Access denied\nAuthorization: Basic {_secrets()[1]}\n"
+            "fatal: Authentication failed for 'https://gitlab.example.com/acme/central.git/'\n"
+        )
+        return subprocess.CompletedProcess(list(command), 128, "", stderr)
+
+    monkeypatch.setattr(gitops, "_execute", fake_execute)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(GitError) as raised:
+        gitops.run_git(
+            config, ["fetch", "origin"], env={**env, "GITLAB_TOKEN": TEST_TOKEN}, retries=2
+        )
+    assert len(calls) == 1
+    text = str(raised.value)
+    assert "$GITLAB_TOKEN was refused by gitlab.example.com" in text
+    for secret in _secrets():
+        assert secret not in text
+        assert secret not in caplog.text
+
+
+def test_push_and_ls_remote_failures_carry_the_hint(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "git@gitlab.example.com:acme/central.git"
+    config = _token_config(tmp_path, env, url)
+
+    def fake_execute(command: Any, **_: Any) -> subprocess.CompletedProcess[str]:
+        stderr = "git@gitlab.example.com: Permission denied (publickey).\n"
+        return subprocess.CompletedProcess(list(command), 128, "", stderr)
+
+    monkeypatch.setattr(gitops, "_execute", fake_execute)
+    https = "https://gitlab.example.com/acme/central.git"
+    with pytest.raises(GitError, match=https):
+        gitops.push_branch(config, tmp_path, url=url, branch="b", push_options=(), env=env)
+    with pytest.raises(GitError, match=https):
+        gitops.remote_branch_exists(config, url, "b", env=env)
+
+
+def test_a_failed_https_call_never_shows_the_token(
+    tmp_path: Path, env: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A real git against a closed local port, with every trace switched on."""
+    url = "https://127.0.0.1:9/acme/central.git"
+    config = _token_config(tmp_path, env, url)
+    caplog.set_level(logging.DEBUG)
+    traced = {
+        **gitops.git_environment(env),
+        "GITLAB_TOKEN": TEST_TOKEN,
+        "GIT_TRACE": "1",
+        "GIT_TRACE_CURL": "1",
+        "GIT_CURL_VERBOSE": "1",
+        "GIT_TRACE_REDACT": "0",
+    }
+    with pytest.raises(GitError) as raised:
+        gitops.run_git(config, ["ls-remote", "--heads", "--", url], env=traced, timeout=30)
+    for secret in _secrets():
+        assert secret not in str(raised.value)
+        assert secret not in caplog.text
+
+
+def test_doctor_never_shows_the_token(
+    tmp_path: Path, env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://127.0.0.1:9/acme/central.git"
+    config_path = tmp_path / "token.yaml"
+    config_path.write_text(
+        f"remote:\n  url: {url}\ngit:\n  https_token_auth: true\n  probe_timeout_seconds: 30\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STEERSYNC_CONFIG", str(config_path))
+    monkeypatch.setenv("GITLAB_TOKEN", TEST_TOKEN)
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli.main, ["doctor"])
+    assert result.exit_code == 0, result.output
+    assert "transport: https 127.0.0.1:9" in result.output
+    assert "token from $GITLAB_TOKEN" in result.output
+    report = mcp_tools.doctor(str(tmp_path)).model_dump_json()
+    assert "token from $GITLAB_TOKEN" in report
+    for secret in _secrets():
+        assert secret not in result.output
+        assert secret not in report

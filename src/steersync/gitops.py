@@ -4,6 +4,7 @@ All calls use argument lists, never a shell, and run with interactive prompts
 disabled so hooks and MCP servers fail fast instead of hanging.
 """
 
+import base64
 import getpass
 import logging
 import os
@@ -18,8 +19,9 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from steersync.config import Config, validate_remote_url
+from steersync.config import Config, GitLabConfig, validate_remote_url
 from steersync.errors import GitError
+from steersync.logging_utils import redact
 from steersync.retry import RetryEvent, RetryPolicy, backoff_delay
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,15 @@ _TRANSIENT_RE = re.compile(
 # A server that does not support push options drops the connection, so git also prints
 # "the remote end hung up"; that rejection is permanent and must not be retried.
 _PERMANENT_RE = re.compile(r"push options", re.IGNORECASE)
+# Credentials refused: never transient, so never retried; auth_hint says what to do.
+_HTTPS_AUTH_RE = re.compile(
+    r"authentication failed|http basic: access denied|could not read username", re.IGNORECASE
+)
+_SSH_KEY_RE = re.compile(r"permission denied \(publickey", re.IGNORECASE)
+_SSH_PORT_RE = re.compile(r"port 22\b.*(?:timed out|connection refused)", re.IGNORECASE)
+_SSH_SCHEMES = frozenset({"ssh", "git+ssh", "ssh+git"})
+_SCP_LIKE = re.compile(r"^(?:(?P<user>[^@/\s]+)@)?(?P<host>[^@:/\s\\]+):")
+_DEFAULT_TOKEN_ENV = GitLabConfig().token_env
 
 
 class GitResult(NamedTuple):
@@ -71,7 +82,7 @@ def redact_url(url: str) -> str:
 
 def is_transient(message: str) -> bool:
     """Return True when a git error message looks like a temporary network or server fault."""
-    if _PERMANENT_RE.search(message):
+    if any(p.search(message) for p in (_PERMANENT_RE, _HTTPS_AUTH_RE, _SSH_KEY_RE)):
         return False
     return bool(_TRANSIENT_RE.search(message))
 
@@ -137,22 +148,180 @@ def _kill_group(process: subprocess.Popen[str], *, posix: bool) -> None:
         process.kill()
 
 
-def git_environment(base: Mapping[str, str], *, hooks_dir: Path | None = None) -> dict[str, str]:
+def git_environment(
+    base: Mapping[str, str],
+    *,
+    hooks_dir: Path | None = None,
+    extra_config: Sequence[tuple[str, str]] = (),
+) -> dict[str, str]:
     """Build the environment for git subprocesses.
 
     Keeps the caller's SSH agent, credential helper and proxy settings, disables
     prompts, and removes variables that would redirect git at the wrong repository.
+    ``hooks_dir`` and ``extra_config`` become ``GIT_CONFIG_KEY_<n>`` pairs after any the
+    caller already set, so configuration never has to go on the command line.
     """
     env = {k: v for k, v in base.items() if not k.startswith(_SCRUBBED_ENV_PREFIXES)}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_SSH_COMMAND"] = env.get("GIT_SSH_COMMAND", DEFAULT_SSH_COMMAND)
     env["LC_ALL"] = "C"
     env["STEERSYNC_ACTIVE"] = "1"
-    if hooks_dir is not None:
-        env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "core.hooksPath"
-        env["GIT_CONFIG_VALUE_0"] = str(hooks_dir)
-    return env
+    pairs = [("core.hooksPath", str(hooks_dir))] if hooks_dir is not None else []
+    return _with_config(env, [*pairs, *extra_config])
+
+
+def _with_config(env: Mapping[str, str], pairs: Sequence[tuple[str, str]]) -> dict[str, str]:
+    """``env`` with ``pairs`` appended to its ``GIT_CONFIG_COUNT`` list."""
+    result = dict(env)
+    if not pairs:
+        return result
+    count = result.get("GIT_CONFIG_COUNT", "0")
+    start = int(count) if count.isdigit() else 0
+    for offset, (key, value) in enumerate(pairs):
+        result[f"GIT_CONFIG_KEY_{start + offset}"] = key
+        result[f"GIT_CONFIG_VALUE_{start + offset}"] = value
+    result["GIT_CONFIG_COUNT"] = str(start + len(pairs))
+    return result
+
+
+def _https_origin(url: str) -> str | None:
+    """``https://host[:port]`` of an HTTPS URL, without user info; None for any other URL."""
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    return f"https://{host}:{port}" if port else f"https://{host}"
+
+
+def https_auth_env(url: str, token: str, *, start: int = 0) -> dict[str, str]:
+    """The ``GIT_CONFIG_KEY_<start>`` pair that sends ``token`` to the host of ``url`` only.
+
+    Empty unless ``url`` is HTTPS and ``token`` is set. The header is scoped with git's
+    ``http.<url>.extraHeader``, so git never sends it to another host, and it is passed
+    through the environment, so it never appears in a process listing. The caller sets
+    ``GIT_CONFIG_COUNT``. GitLab accepts any user name with a token.
+    """
+    origin = _https_origin(url)
+    if origin is None or not token:
+        return {}
+    credential = base64.b64encode(f"oauth2:{token}".encode()).decode("ascii")
+    return {
+        f"GIT_CONFIG_KEY_{start}": f"http.{origin}/.extraHeader",
+        f"GIT_CONFIG_VALUE_{start}": f"Authorization: Basic {credential}",
+    }
+
+
+def token_auth_config(config: Config, env: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The token header for the central host as a configuration pair, or nothing.
+
+    Only with ``git.https_token_auth`` on, an HTTPS ``remote.url`` and a token in the
+    ``gitlab.token_env`` variable.
+    """
+    if not config.git.https_token_auth:
+        return []
+    found = https_auth_env(config.remote.url, env.get(config.gitlab.token_env, "").strip())
+    return [(found["GIT_CONFIG_KEY_0"], found["GIT_CONFIG_VALUE_0"])] if found else []
+
+
+def _with_token_auth(config: Config, env: Mapping[str, str]) -> tuple[Mapping[str, str], bool]:
+    """``env`` with the token header for the central host when token authentication is on.
+
+    git's own trace redaction is forced on, so ``GIT_TRACE_CURL`` cannot print the header.
+    """
+    pairs = token_auth_config(config, env)
+    if not pairs:
+        return env, False
+    if pairs[0][0] in env.values():  # already composed by the caller
+        return env, True
+    return {**_with_config(env, pairs), "GIT_TRACE_REDACT": "1"}, True
+
+
+def remote_host(url: str) -> str | None:
+    """The host (with any port for HTTPS) of a remote URL; None for a local path."""
+    candidate = url.strip()
+    if "://" not in candidate:
+        return _scp_host(candidate)
+    parts = urlsplit(candidate)
+    if parts.scheme == "file" or not parts.hostname:
+        return None
+    origin = _https_origin(candidate)
+    return origin.removeprefix("https://") if origin else parts.hostname
+
+
+def _scp_host(url: str) -> str | None:
+    """The host of ``[user@]host:path``; None for anything else, a Windows drive included."""
+    match = _SCP_LIKE.match(url)
+    if match is None or (match.group("user") is None and len(match.group("host")) == 1):
+        return None
+    return match.group("host")
+
+
+def _is_ssh(url: str) -> bool:
+    candidate = url.strip()
+    if "://" in candidate:
+        return urlsplit(candidate).scheme in _SSH_SCHEMES
+    return _scp_host(candidate) is not None
+
+
+def auth_hint(
+    stderr: str, url: str, *, token_env: str = _DEFAULT_TOKEN_ENV, token_auth: bool = False
+) -> str | None:
+    """What to do when git could not authenticate to, or reach, ``url``; None otherwise.
+
+    ``token_auth`` says whether the token header was sent with the failing call.
+    """
+    host = remote_host(url)
+    if host is None:
+        return None
+    if _https_origin(url) is not None and _HTTPS_AUTH_RE.search(stderr):
+        if token_auth:
+            return (
+                f"the token in ${token_env} was refused by {host}: check that it has not "
+                "expired and has the api or write_repository scope"
+            )
+        return (
+            f"git has no credential for {host}: configure a git credential helper and sign "
+            f"in once, or set git.https_token_auth: true and export ${token_env} (a token "
+            "with the api or write_repository scope)"
+        )
+    if not _is_ssh(url):
+        return None
+    try:
+        https = f"https://{host}/{project_path_from_url(url)}.git"
+    except GitError:
+        https = f"https://{host}/<group>/<project>.git"
+    if _SSH_KEY_RE.search(stderr):
+        return (
+            f"no SSH key was accepted by {host}: load a key into ssh-agent, "
+            f"or use the HTTPS URL {https}"
+        )
+    if _SSH_PORT_RE.search(stderr):
+        return (
+            f"port 22 to {host} is blocked: use the HTTPS URL {https} "
+            f"(steersync setup --remote {https})"
+        )
+    return None
+
+
+def _explain(config: Config, detail: str, stderr: str, url: str, *, token_auth: bool) -> str:
+    """git's failure ``detail``, redacted, followed by a hint when one applies."""
+    text = redact(redact_url(detail))
+    hint = auth_hint(stderr, url, token_env=config.gitlab.token_env, token_auth=token_auth)
+    return f"{text}; {hint}" if hint else text
+
+
+def _url_argument(config: Config, args: Sequence[str]) -> str:
+    """The remote URL a git command names after ``--``, else the central ``remote.url``."""
+    rest = list(args)
+    if "--" in rest:
+        after = rest[rest.index("--") + 1 :]
+        if after and remote_host(after[0]) is not None:
+            return after[0]
+    return config.remote.url
 
 
 def run_git(
@@ -175,7 +344,7 @@ def run_git(
     when the caller is an MCP stdio server, inheriting it would let git read the
     protocol stream.
     """
-    base_env = os.environ if env is None else env
+    base_env, token_auth = _with_token_auth(config, os.environ if env is None else env)
     command = [
         config.git.binary,
         "-c",
@@ -216,7 +385,13 @@ def run_git(
             continue
         break
     if check and result.returncode != 0:
-        detail = redact_url(without_advice(result.stderr) or result.stdout.strip())
+        detail = _explain(
+            config,
+            without_advice(result.stderr) or result.stdout.strip(),
+            result.stderr,
+            _url_argument(config, args),
+            token_auth=token_auth,
+        )
         msg = f"git {name} failed ({result.returncode}): {detail}"
         raise GitError(msg)
     return result
@@ -475,7 +650,14 @@ def remote_branch_exists(
         return True
     if result.returncode == 2:
         return False
-    msg = f"ls-remote failed ({result.returncode}): {redact_url(without_advice(result.stderr))}"
+    detail = _explain(
+        config,
+        without_advice(result.stderr),
+        result.stderr,
+        url,
+        token_auth=bool(token_auth_config(config, os.environ if env is None else env)),
+    )
+    msg = f"ls-remote failed ({result.returncode}): {detail}"
     raise GitError(msg)
 
 
@@ -718,7 +900,13 @@ def push_branch(
             retries=config.git.retries,
         )
         return retry, False
-    detail = redact_url(without_advice(result.stderr) or result.stdout.strip())
+    detail = _explain(
+        config,
+        without_advice(result.stderr) or result.stdout.strip(),
+        result.stderr,
+        url,
+        token_auth=bool(token_auth_config(config, os.environ if env is None else env)),
+    )
     msg = f"git push failed ({result.returncode}): {detail}"
     raise GitError(msg)
 

@@ -1,3 +1,4 @@
+import base64
 import getpass
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 from steersync import gitops
 from steersync.config import Config, load_config
 from steersync.errors import GitError
+from steersync.logging_utils import redact
 from tests.conftest import PROJECT_REMOTE, PROJECT_SLUG, CentralCommit, git
 
 
@@ -329,3 +331,139 @@ def test_empty_central_repository_explains_the_fix(
         gitops.ensure_cache_clone(
             config, url=str(empty), cache_dir=tmp_path / "cache-empty", env=env
         )
+
+
+# --- HTTPS remotes: token authentication and failures that explain themselves -------------
+
+
+def test_https_auth_env_is_scoped_and_encoded() -> None:
+    found = gitops.https_auth_env("https://gitlab.example.com/team/repo.git", "glpat-abc")
+    assert found["GIT_CONFIG_KEY_0"] == "http.https://gitlab.example.com/.extraHeader"
+    assert (
+        found["GIT_CONFIG_VALUE_0"]
+        == "Authorization: Basic " + base64.b64encode(b"oauth2:glpat-abc").decode()
+    )
+    assert gitops.https_auth_env("git@gitlab.example.com:team/repo.git", "glpat-abc") == {}
+    assert gitops.https_auth_env("https://gitlab.example.com/team/repo.git", "") == {}
+
+
+def test_https_auth_env_keeps_the_port_and_drops_user_info() -> None:
+    found = gitops.https_auth_env(
+        "https://jdoe@gitlab.example.com:8443/team/repo.git", "t", start=3
+    )
+    assert found == {
+        "GIT_CONFIG_KEY_3": "http.https://gitlab.example.com:8443/.extraHeader",
+        "GIT_CONFIG_VALUE_3": "Authorization: Basic " + base64.b64encode(b"oauth2:t").decode(),
+    }
+
+
+def test_git_environment_composes_config_pairs(tmp_path: Path) -> None:
+    env = gitops.git_environment(
+        {}, hooks_dir=tmp_path, extra_config=[("http.https://h/.extraHeader", "x: y")]
+    )
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert {env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_KEY_1"]} == {
+        "core.hooksPath",
+        "http.https://h/.extraHeader",
+    }
+
+
+def test_git_environment_keeps_the_callers_config_pairs(tmp_path: Path) -> None:
+    base = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c"}
+    env = gitops.git_environment(base, hooks_dir=tmp_path)
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "a.b"
+    assert env["GIT_CONFIG_KEY_1"] == "core.hooksPath"
+    assert gitops.git_environment({"GIT_CONFIG_COUNT": "x"})["GIT_CONFIG_COUNT"] == "x"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "url", "fragment"),
+    [
+        ("remote: HTTP Basic: Access denied", "https://h/t/r.git", "git.https_token_auth"),
+        (
+            "fatal: could not read Username for 'https://h': terminal prompts disabled",
+            "https://h/t/r.git",
+            "credential helper",
+        ),
+        (
+            "fatal: Authentication failed for 'https://h/t/r.git/'",
+            "https://h/t/r.git",
+            "$GITLAB_TOKEN",
+        ),
+        ("git@h: Permission denied (publickey).", "git@h:t/r.git", "https://h/t/r.git"),
+        ("ssh: connect to host h port 22: Connection refused", "git@h:t/r.git", "port 22"),
+        (
+            "ssh: connect to host h port 22: Operation timed out",
+            "ssh://git@h/t/r.git",
+            "https://h/t/r.git",
+        ),
+        ("Connection to h port 22 timed out", "git@h:t/r.git", "steersync setup --remote"),
+    ],
+)
+def test_auth_hint(stderr: str, url: str, fragment: str) -> None:
+    assert fragment in (gitops.auth_hint(stderr, url) or "")
+
+
+@pytest.mark.parametrize(
+    ("stderr", "url"),
+    [
+        ("fatal: repository not found", "https://h/t/r.git"),
+        ("remote: HTTP Basic: Access denied", "git@h:t/r.git"),
+        ("git@h: Permission denied (publickey).", "https://h/t/r.git"),
+        ("anything", "/srv/git/central.git"),
+    ],
+)
+def test_auth_hint_is_silent_otherwise(stderr: str, url: str) -> None:
+    assert gitops.auth_hint(stderr, url) is None
+
+
+def test_auth_hint_when_the_token_itself_is_refused() -> None:
+    hint = gitops.auth_hint(
+        "remote: HTTP Basic: Access denied",
+        "https://gitlab.example.com/t/r.git",
+        token_env="ACME_TOKEN",
+        token_auth=True,
+    )
+    assert hint is not None
+    assert "$ACME_TOKEN" in hint
+    assert "write_repository" in hint
+
+
+def test_auth_failures_are_not_transient() -> None:
+    assert not gitops.is_transient("remote: HTTP Basic: Access denied")
+    assert not gitops.is_transient("git@h: Permission denied (publickey).")
+    assert not gitops.is_transient("fatal: Authentication failed for 'https://h/t/r.git/'")
+
+
+def test_token_header_is_redacted() -> None:
+    assert "Zm9v" not in redact("Authorization: Basic Zm9v")
+    assert "c2VjcmV0" not in redact("GIT_CONFIG_VALUE_1=Authorization: Basic c2VjcmV0")
+    assert "abc123" not in redact("GIT_CONFIG_VALUE_0=abc123")
+    assert "tok" not in redact("authorization: bearer tok")
+
+
+def test_token_header_matches_only_the_central_host(
+    env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git itself scopes the header to the central host: another host never receives it."""
+    config_path = tmp_path / "c.yaml"
+    config_path.write_text(
+        "remote:\n  url: https://gitlab.example.com/acme/central.git\n"
+        "git:\n  https_token_auth: true\n",
+        encoding="utf-8",
+    )
+    config = load_config(env=env, explicit=config_path)
+    git_env = {**gitops.git_environment(env), "GITLAB_TOKEN": "glpat-test-only"}
+
+    def header_for(url: str) -> str:
+        return gitops.run_git(
+            config,
+            ["config", "--get-urlmatch", "http.extraHeader", url],
+            env=git_env,
+            check=False,
+        ).stdout.strip()
+
+    expected = "Authorization: Basic " + base64.b64encode(b"oauth2:glpat-test-only").decode()
+    assert header_for("https://gitlab.example.com/acme/other.git") == expected
+    assert header_for("https://elsewhere.example.com/acme/other.git") == ""
