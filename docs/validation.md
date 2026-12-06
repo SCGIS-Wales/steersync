@@ -76,7 +76,8 @@ universal format written by `/upgrade-agent` (both `toolsSettings` and `permissi
 |---|---|---|---|
 | `json-syntax` | error | Valid JSON. | Hooks |
 | `hook-schema` | error | `"version": "v1"` and `hooks[]` with `name`, `trigger` and `action`; `enabled` is a boolean. | Hooks |
-| `hook-trigger` | error | Not a V3 trigger. V3 triggers: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest` (CLI 3.4), `PreCompact`, `PostCompact` (CLI 3.1), `PreTaskExec`, `PostTaskExec`, `PostFileCreate`, `PostFileSave`, `PostFileDelete`, `Stop`, `Manual`. | Hook triggers |
+| `hook-trigger` | error | Not a V3 trigger. V3 triggers: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest` (CLI 3.4), `SubagentStop` (CLI 3.6; the matcher is a regular expression on the subagent name), `PreCompact`, `PostCompact` (CLI 3.1), `PreTaskExec`, `PostTaskExec`, `PostFileCreate`, `PostFileSave`, `PostFileDelete`, `Stop`, `Manual`. | Hook triggers |
+| `hook-min-version` | warning | The trigger needs a newer Kiro CLI than `kiro.min_cli_version`, so older installs skip the hook. The minimum per trigger comes from `lint.hook_trigger_min_cli` (`PreCompact` and `PostCompact` 3.1.0, `PermissionRequest` 3.4.0, `SubagentStop` 3.6.0). Applies to standalone hooks and to hooks inline in an agent. | Hook types |
 | `hook-legacy-file` | error | A `*.kiro.hook` file, `when`/`then` keys, or agent hooks keyed by trigger: legacy forms Kiro V3 does not run. The message shows the V3 file `.kiro/hooks/<id>.json` and its fields. | Hooks |
 | `hook-action` | error | `action.type` is `command` (with `action.command`) or `agent` (with `action.prompt`). | Hooks |
 | `hook-timeout-value` | error | `timeout` is a whole number of seconds, 0 or more (0 disables it). | Hooks |
@@ -107,7 +108,7 @@ Scripts and assets are scanned for secrets; there is no per file size limit (the
 | `json-syntax` | error | Valid JSON. | MCP configuration |
 | `mcp-literal-secret` | error | A secret looking `env` or `headers` entry (token, secret, password, API key, `Authorization`) or `oauth.clientSecret` holds a literal value instead of `${VAR}`. | MCP configuration |
 | `mcp-oauth` | error, warning | `oauth.mode` is `browser`, `enterprise` or `auto`; `clientMetadataUrl` is `https://`; Kiro ignores it when `clientSecret` is set. | MCP configuration |
-| `mcp-timeout`, `mcp-shape` (errors) | error | `timeout`/`timeoutMs` are positive integers, `autoApprove`/`disabledTools` lists of names, `disabled` a boolean. | MCP configuration |
+| `mcp-timeout`, `mcp-shape` (errors) | error | `timeout`, `timeoutMs` and `requestTimeout` (milliseconds per call) are positive integers; `autoApprove` and `disabledTools` are lists of names, `oauthScopes` a list of strings, `disabled` a boolean. | MCP configuration, Custom agents configuration reference |
 | `mcp-shape`, `mcp-server-command` | warning | `mcpServers` mapping; each server has a `command` or a `url`. | MCP configuration |
 | `mcp-machine-path` | warning | A home directory path will not work on other machines. | MCP configuration |
 | `lsp-shape` | warning | `lsp.json` has a `languages` mapping. | Code intelligence |
@@ -125,7 +126,7 @@ Scripts and assets are scanned for secrets; there is no per file size limit (the
 
 | Rule | Severity | Check | Source |
 |---|---|---|---|
-| `cli-settings-global-only` | error | `chat.agentEngine`, `acp.agentEngine`, `chat.enableAutoAgentUpgrade`, `app.warnOnElevatedPrivileges`, `auth.portalUrl`, `chat.uiMode`, `chat.screenReader` and `chat.terminalTitle` are read only from `~/.kiro/settings/cli.json`. Flat (`"chat.agentEngine"`) and nested layouts are both checked. | Settings reference |
+| `cli-settings-global-only` | error | `chat.agentEngine`, `acp.agentEngine`, `chat.enableAutoAgentUpgrade`, `app.warnOnElevatedPrivileges`, `auth.portalUrl`, `chat.uiMode`, `chat.screenReader`, `chat.terminalTitle`, `chat.notificationSound` and `chat.startFullscreen` are read only from `~/.kiro/settings/cli.json` (every key the settings reference marks global only, checked against Kiro CLI 3.8.1). Flat (`"chat.agentEngine"`) and nested layouts are both checked. Workspace keys such as `compaction.autoCompactionThreshold` pass. | Settings reference |
 
 ## workflow (`.kiro/workflows`, `~/.kiro/workflows`)
 
@@ -148,6 +149,19 @@ authoring documentation and the recipe schema shipped with Kiro CLI 3.5.
 |---|---|---|
 | `kiroignore-syntax` | error, warning | A trailing backslash escapes nothing; `**` glued to other characters acts like `*`. |
 | `kiroignore-secrets` | warning | The root file does not keep `.env*` or `*.pem` files from the agent. |
+
+## review (`REVIEW.md`, `REVIEW_RULES.yaml`; `collections.review`, off by default)
+
+Kiro reviewer (Preview, Kiro CLI 3.8.1) reads both files from the repository root. The
+keys come from the README of `kirodotdev/kiro-reviewer-action`. `REVIEW.md` also gets the
+markdown profile; both files get the secret patterns.
+
+| Rule | Severity | Check | Source |
+|---|---|---|---|
+| `review-size` | error | A file over `lint.kiro_limits.review_file_bytes` (131,072 bytes, 128 KB). | Kiro reviewer |
+| `review-rules-shape` | error | `REVIEW_RULES.yaml` is a YAML mapping; `default-rule` and `file-exclusions` are mappings; `custom-rules` is a list of mappings. | Kiro reviewer |
+| `review-unknown-key` | warning | A key not listed in `lint.review_rule_keys`: `default-rule`, `custom-rules`, `file-exclusions` at the top; `confidence-threshold` in `default-rule`; `id`, `rule`, `blocking`, `file-patterns` in a rule; `use-defaults`, `exclude`, `include` in `file-exclusions`. Kiro fails a review on an unknown rule field. | Kiro reviewer |
+| `yaml-syntax` | error | Valid YAML. | Kiro reviewer |
 
 ## prompt (`.kiro/prompts`, `~/.kiro/prompts`)
 

@@ -168,6 +168,7 @@ layout; each one is configurable and new ones are added with a single YAML block
 | `prompts` | `.kiro/prompts` | `prompts` | `prompts/` | `**/*.md` | `prompt`: markdown plus the 50 character name limit |
 | `agents-md` | the repository | none | `agents-md/` | `**/AGENTS.md` (root and nested) | `markdown` (kept in the project repository too) |
 | `kiroignore` | the repository | `settings` (`kiroignore`) | `kiroignore/` | `**/.kiroignore` | `kiroignore`: gitignore syntax, advice on `.env*` and `*.pem` |
+| `review` (off by default) | the repository root | none | `review/` | `REVIEW.md`, `REVIEW_RULES.yaml` | `review`: the Kiro reviewer size limit, rule shape and keys |
 
 Workflow recipes are an opt in Kiro feature: they load only after
 `kiro-cli settings chat.enableWorkflows true`, which `steersync doctor` reports. Execute bits

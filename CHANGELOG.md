@@ -25,11 +25,28 @@ Keep a Changelog and the project uses semantic versioning.
 - `steersync doctor` and the `doctor_kiro_config` MCP tool report the transport: scheme and
   host, credential source, proxy, and whether `git ls-remote` reaches the central repository
   within `git.probe_timeout_seconds`.
+- Kiro CLI 3.8.1 support. `SubagentStop` (Kiro CLI 3.6) is a hook trigger in the linter and
+  the hook schema. `hook-min-version` warns when a trigger needs a newer Kiro CLI than
+  `kiro.min_cli_version`; the minimum per trigger is `lint.hook_trigger_min_cli`.
+- An opt in `review` collection for the Kiro reviewer files `REVIEW.md` and
+  `REVIEW_RULES.yaml` at the repository root, with the `review` lint profile
+  (`review-size`, `review-rules-shape`, `review-unknown-key`). After a pull that changes
+  them, steersync reminds you to commit them.
+- `kiro.verified_cli_version` (3.8.1): `steersync doctor --kiro` adds one line of
+  information when kiro-cli is newer, and the `kiro_check` tool reports
+  `newer_than_verified`. Never a problem and never an exit code.
+- `mcp.json`: `requestTimeout` is checked by `mcp-timeout`, and `oauthScopes` must be a list
+  of strings (`mcp-shape`).
+- `chat.notificationSound` and `chat.startFullscreen` are global only keys in a workspace
+  `cli.json`, as the Kiro settings reference marks them.
 
 ### Changed
 
 - A git failure caused by a missing or refused credential, a refused SSH key or a blocked
   port 22 says what to do next, and is never retried.
+- The Kiro session hook (`steersync pull --quiet --best-effort`) prints at most
+  `hook.max_output_chars` (3,000) characters, because Kiro CLI 3.6 passes only the start of
+  longer hook output to the agent.
 
 ### Fixed
 

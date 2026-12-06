@@ -34,6 +34,7 @@ def detect(env: Mapping[str, str], **kwargs: object) -> kiro_version.KiroStatus:
         env,
         min_cli_version="3.1.0",
         min_ide_version="1.4.86",
+        verified_cli_version="3.8.1",
         legacy_keys=LEGACY,
         **kwargs,  # type: ignore[arg-type]
     )
@@ -253,3 +254,47 @@ def test_problem_text_lists_only_what_applies(tmp_path: Path) -> None:
     assert "chat.agentEngine v3" not in text
     assert "Upgrade kiro-cli" not in text
     assert "/upgrade-agent" in text
+
+
+def test_newer_kiro_is_information_not_a_problem(tmp_path: Path) -> None:
+    from steersync import __version__
+    from steersync.cli import _kiro_lines
+
+    run = fake_runner({"--version": (0, "kiro-cli 3.9.0")})
+    status = detect({"HOME": str(tmp_path)}, run=run, which=which_found)
+    assert status.newer_than_verified
+    assert status.supported
+    assert all("3.8.1" not in line for line in kiro_version.problems(status))
+    assert status.to_dict()["newer_than_verified"] is True
+    note = (
+        f"steersync {__version__} was checked against Kiro CLI 3.8.1; you run 3.9.0. "
+        "Newer Kiro features may not be linted yet."
+    )
+    assert note in _kiro_lines(status)
+    same = detect(
+        {"HOME": str(tmp_path)},
+        run=fake_runner({"--version": (0, "kiro-cli 3.8.1")}),
+        which=which_found,
+    )
+    assert not same.newer_than_verified
+    assert not any("was checked against" in line for line in _kiro_lines(same))
+    assert not detect({"HOME": str(tmp_path)}, which=which_missing).newer_than_verified
+
+
+def test_verified_version_comes_from_config(
+    project: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from steersync import mcp_tools
+    from steersync.cli import main
+
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("STEERSYNC_CONFIG", str(config_file))
+    # git stands in for kiro-cli: `git --version` reports 2.x, older than any verified Kiro.
+    monkeypatch.setattr(kiro_version, "CLI_BINARY", "git")
+    result = CliRunner().invoke(main, ["doctor", "--kiro", "--json"])
+    data = json.loads(result.stdout)
+    assert data["verified_cli_version"] == "3.8.1"
+    assert data["newer_than_verified"] is False
+    report = mcp_tools.kiro_check()
+    assert report.verified_cli_version == "3.8.1"
+    assert report.newer_than_verified is False

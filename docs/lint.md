@@ -5,7 +5,7 @@ What `steersync lint` checks and how `lint --fix` repairs it. Every rule id is i
 ## Validation
 
 Each collection runs one lint profile: `steering`, `agent`, `hooks`, `skill`, `settings`,
-`prompt`, `workflow`, `kiroignore`, `markdown`, `json` or `generic`. **Errors** are things
+`prompt`, `workflow`, `kiroignore`, `review`, `markdown`, `json` or `generic`. **Errors** are things
 Kiro cannot read or would rewrite (front matter after a blank line, an unknown inclusion
 mode, invalid JSON, a `SKILL.md` without `name` and `description`, a hook without
 `version: "v1"`, a workflow `repeat` without `maxIterations`, an unknown sandbox

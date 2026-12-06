@@ -8,7 +8,7 @@ validators shipped with Kiro CLI 3.5 (the workflow recipe and sandbox schemas).
 
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 Severity = Literal["error", "warning"]
 
@@ -29,6 +29,7 @@ HOOK_TRIGGERS: frozenset[str] = frozenset(
         "PreToolUse",
         "PostToolUse",
         "PermissionRequest",
+        "SubagentStop",
         "PreCompact",
         "PostCompact",
         "UserPromptSubmit",
@@ -129,6 +130,32 @@ def hook_entry_issues(hook: Mapping[str, Any], label: str, *, standalone: bool) 
             )
         )
     return issues
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", text))
+
+
+def hook_min_version_issues(
+    hook: Mapping[str, Any], label: str, minimums: Mapping[str, str], baseline: str
+) -> list[Issue]:
+    """Warn when a hook's trigger needs a newer Kiro CLI than ``kiro.min_cli_version``.
+
+    ``minimums`` maps a trigger to the first Kiro CLI that runs it
+    (``lint.hook_trigger_min_cli``). Older installs load the file and skip the hook.
+    """
+    trigger = hook.get("trigger")
+    minimum = minimums.get(trigger) if isinstance(trigger, str) else None
+    if minimum is None or _version_tuple(minimum) <= _version_tuple(baseline):
+        return []
+    return [
+        Issue(
+            "hook-min-version",
+            "warning",
+            f"{label}: {trigger} needs Kiro CLI {minimum}; kiro.min_cli_version is {baseline}, "
+            "so older installs skip this hook",
+        )
+    ]
 
 
 def _confirm_issues(hook: Mapping[str, Any], label: str, action_type: object) -> list[Issue]:
@@ -496,18 +523,23 @@ def mcp_issues(data: object) -> list[Issue]:
                 if _SECRET_NAME_RE.search(str(key)) and _literal_secret(value)
             )
         issues.extend(_oauth_issues(spec.get("oauth"), label))
-        for key in ("timeout", "timeoutMs"):
+        # timeout and timeoutMs bound the connection, requestTimeout each call (milliseconds).
+        for key in ("timeout", "timeoutMs", "requestTimeout"):
             value = spec.get(key)
             if value is not None and (not _is_int(value) or value <= 0):
                 issues.append(
                     Issue("mcp-timeout", "error", f"{label}.{key} is a positive whole number")
                 )
-        for key in ("autoApprove", "disabledTools"):
+        for key, what in (
+            ("autoApprove", "tool names"),
+            ("disabledTools", "tool names"),
+            ("oauthScopes", "OAuth scopes"),
+        ):
             value = spec.get(key)
             if value is not None and not (
                 isinstance(value, list) and all(isinstance(v, str) for v in value)
             ):
-                issues.append(Issue("mcp-shape", "error", f"{label}.{key} is a list of tool names"))
+                issues.append(Issue("mcp-shape", "error", f"{label}.{key} is a list of {what}"))
         disabled = spec.get("disabled")
         if disabled is not None and not isinstance(disabled, bool):
             issues.append(Issue("mcp-shape", "error", f"{label}.disabled is true or false"))
@@ -593,7 +625,9 @@ def sandbox_issues(data: object) -> list[Issue]:
     return issues
 
 
-# Keys kiro-cli reads only from ~/.kiro/settings/cli.json (Kiro settings reference).
+# Keys kiro-cli reads only from ~/.kiro/settings/cli.json: every key the Kiro settings
+# reference (https://kiro.dev/docs/reference/settings/) marks global only, checked
+# against Kiro CLI 3.8.1.
 GLOBAL_ONLY_CLI_KEYS: frozenset[str] = frozenset(
     {
         "chat.agentEngine",
@@ -604,6 +638,8 @@ GLOBAL_ONLY_CLI_KEYS: frozenset[str] = frozenset(
         "chat.uiMode",
         "chat.screenReader",
         "chat.terminalTitle",
+        "chat.notificationSound",
+        "chat.startFullscreen",
     }
 )
 
@@ -820,6 +856,65 @@ def _repeat_issues(node: Mapping[str, Any], label: str, issues: list[Issue]) -> 
                 f"{label}: a repeat node allows at most one of stopCondition or stopWhen",
             )
         )
+
+
+# --- Kiro reviewer: REVIEW_RULES.yaml ------------------------------------------------
+
+
+class ReviewRuleKeys(Protocol):
+    """The known keys of each part of REVIEW_RULES.yaml (``lint.review_rule_keys``)."""
+
+    @property
+    def top(self) -> Sequence[str]: ...
+    @property
+    def default_rule(self) -> Sequence[str]: ...
+    @property
+    def custom_rule(self) -> Sequence[str]: ...
+    @property
+    def file_exclusions(self) -> Sequence[str]: ...
+
+
+def _unknown_keys(data: Mapping[str, Any], known: Sequence[str], label: str) -> list[Issue]:
+    return [
+        Issue(
+            "review-unknown-key",
+            "warning",
+            f"{label}{key!r} is not a Kiro reviewer key ({', '.join(known)}); "
+            "Kiro rejects the file",
+        )
+        for key in data
+        if key not in known
+    ]
+
+
+def review_rules_issues(data: object, keys: ReviewRuleKeys) -> list[Issue]:
+    """Rules for ``REVIEW_RULES.yaml``: a mapping with the documented keys."""
+    if not isinstance(data, Mapping):
+        return [Issue("review-rules-shape", "error", "REVIEW_RULES.yaml is a YAML mapping")]
+    issues = _unknown_keys(data, keys.top, "")
+    for key, known in (
+        ("default-rule", keys.default_rule),
+        ("file-exclusions", keys.file_exclusions),
+    ):
+        section = data.get(key)
+        if section is None:
+            continue
+        if isinstance(section, Mapping):
+            issues.extend(_unknown_keys(section, known, f"{key}: "))
+        else:
+            issues.append(Issue("review-rules-shape", "error", f"{key} is a mapping"))
+    rules = data.get("custom-rules")
+    if rules is not None and not isinstance(rules, list):
+        return [*issues, Issue("review-rules-shape", "error", "custom-rules is a list of rules")]
+    for index, rule in enumerate(rules or []):
+        label = f"custom-rules[{index}]"
+        if isinstance(rule, Mapping):
+            issues.extend(_unknown_keys(rule, keys.custom_rule, f"{label}: "))
+        else:
+            issues.append(
+                Issue("review-rules-shape", "error", f"{label} is a mapping with id and rule")
+            )
+    return issues
 
 
 # --- .kiroignore ------------------------------------------------------------------

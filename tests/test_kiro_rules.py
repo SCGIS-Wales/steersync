@@ -438,3 +438,93 @@ def test_agent_resource_budget(config: Config, tmp_path: Any) -> None:
         for f in lint_document(doc, config.lint, profile="agent")
         if f.rule == "agent-resource-budget"
     ]
+
+
+# --- Kiro CLI 3.6 to 3.8: SubagentStop, minimum versions, MCP timeouts -------------
+
+SUBAGENT_HOOK = {
+    "name": "check",
+    "trigger": "SubagentStop",
+    "matcher": "reviewer.*",
+    "action": {"type": "command", "command": "true"},
+}
+MINIMUMS = {"PermissionRequest": "3.4.0", "SubagentStop": "3.6.0"}
+
+
+def test_subagent_stop_is_a_trigger() -> None:
+    issues = kiro_rules.hook_entry_issues(SUBAGENT_HOOK, "hooks[0]", standalone=True)
+    assert [i for i in issues if i.rule == "hook-trigger"] == []
+
+
+def test_hook_min_version_warns_below_the_trigger_minimum() -> None:
+    found = kiro_rules.hook_min_version_issues(SUBAGENT_HOOK, "hooks[0]", MINIMUMS, "3.1.0")
+    assert len(found) == 1
+    assert found[0].severity == "warning"
+    assert found[0].message == (
+        "hooks[0]: SubagentStop needs Kiro CLI 3.6.0; kiro.min_cli_version is 3.1.0, "
+        "so older installs skip this hook"
+    )
+    assert kiro_rules.hook_min_version_issues(SUBAGENT_HOOK, "hooks[0]", MINIMUMS, "3.6.0") == []
+    stop = {**SUBAGENT_HOOK, "trigger": "Stop"}
+    assert kiro_rules.hook_min_version_issues(stop, "hooks[0]", MINIMUMS, "3.1.0") == []
+    odd = {**SUBAGENT_HOOK, "trigger": ["SubagentStop"]}
+    assert kiro_rules.hook_min_version_issues(odd, "hooks[0]", MINIMUMS, "3.1.0") == []
+
+
+def test_hook_min_version_in_lint(config: Config) -> None:
+    hook_file = {"version": "v1", "hooks": [SUBAGENT_HOOK]}
+    doc = document_from_bytes("review.json", json.dumps(hook_file).encode())
+    found = lint_document(doc, config.lint, profile="hooks", min_cli_version="3.1.0")
+    assert [(f.rule, f.severity) for f in found] == [("hook-min-version", "warning")]
+    assert lint_document(doc, config.lint, profile="hooks", min_cli_version="3.6.0") == []
+    inline = {"name": "a", "hooks": [{k: v for k, v in SUBAGENT_HOOK.items() if k != "name"}]}
+    agent_doc = document_from_bytes("a.json", json.dumps(inline).encode())
+    rules = {f.rule for f in lint_document(agent_doc, config.lint, profile="agent")}
+    assert "hook-min-version" in rules
+
+
+def test_mcp_request_timeout_and_scopes() -> None:
+    bad = {"mcpServers": {"s": {"command": "x", "requestTimeout": 0, "oauthScopes": "read"}}}
+    assert {i.rule for i in kiro_rules.mcp_issues(bad)} == {"mcp-timeout", "mcp-shape"}
+    good = {
+        "mcpServers": {
+            "s": {"url": "https://x", "requestTimeout": 180000, "oauthScopes": ["read", "write"]}
+        }
+    }
+    assert kiro_rules.mcp_issues(good) == []
+
+
+def test_review_rules_shape_and_keys(config: Config) -> None:
+    keys = config.lint.review_rule_keys
+    good = {
+        "default-rule": {"confidence-threshold": 7},
+        "custom-rules": [{"id": "a", "rule": "Use the logger.", "blocking": True}],
+        "file-exclusions": {"use-defaults": True, "exclude": ["docs/**"]},
+    }
+    assert kiro_rules.review_rules_issues(good, keys) == []
+    assert kiro_rules.review_rules_issues({}, keys) == []
+    assert rules_of(kiro_rules.review_rules_issues(["a"], keys)) == {"review-rules-shape"}
+    assert rules_of(kiro_rules.review_rules_issues(None, keys)) == {"review-rules-shape"}
+    not_a_list = kiro_rules.review_rules_issues({"custom-rules": {"id": "a"}}, keys)
+    assert rules_of(not_a_list) == {"review-rules-shape"}
+    unknown = kiro_rules.review_rules_issues({"custom-rules": [{"id": "a", "x": 1}]}, keys)
+    assert [(i.rule, i.severity) for i in unknown] == [("review-unknown-key", "warning")]
+    assert "custom-rules[0]" in unknown[0].message
+
+
+def test_review_profile(config: Config) -> None:
+    assert lint_rules(config, "REVIEW_RULES.yaml", "review", "- a\n") == {"review-rules-shape"}
+    assert lint_rules(config, "REVIEW_RULES.yaml", "review", "a: [\n") == {"yaml-syntax"}
+    assert lint_rules(config, "REVIEW.md", "review", "# Review\n\nBe kind.\n") == set()
+    big = "# Review\n\n" + "x" * config.lint.kiro_limits.review_file_bytes + "\n"
+    assert "review-size" in lint_rules(config, "REVIEW.md", "review", big)
+    big_rules = "custom-rules: []\n#" + "x" * config.lint.kiro_limits.review_file_bytes + "\n"
+    assert lint_rules(config, "REVIEW_RULES.yaml", "review", big_rules) == {"review-size"}
+    assert lint_rules(config, "notes.txt", "review", "plain\n") == set()
+
+
+def test_global_only_cli_keys_follow_the_settings_reference() -> None:
+    for key in ("chat.notificationSound", "chat.startFullscreen", "auth.portalUrl"):
+        assert rules_of(kiro_rules.cli_settings_issues({key: "x"})) == {"cli-settings-global-only"}
+    workspace = {"compaction": {"autoCompactionThreshold": 80}, "chat.keybindings.viewDiagram": "d"}
+    assert kiro_rules.cli_settings_issues(workspace) == []

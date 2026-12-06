@@ -26,6 +26,15 @@
         "type": "agent",
         "prompt": "Summarise the decisions"
       }
+    },
+    {
+      "name": "reviewer-done",
+      "trigger": "SubagentStop",
+      "matcher": "reviewer.*",
+      "action": {
+        "type": "command",
+        "command": "make check"
+      }
     }
   ]
 }

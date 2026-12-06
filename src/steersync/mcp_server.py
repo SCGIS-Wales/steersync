@@ -54,8 +54,10 @@ SERVER_INSTRUCTIONS = """\
 steersync keeps the Kiro configuration of this workspace (.kiro/: steering, specs, \
 skills, agents, hooks, settings, sandbox policy, workflow recipes, prompts, AGENTS.md \
 files and .kiroignore) and of this machine (~/.kiro/) in sync with a central git \
-repository where every change is reviewed as a merge request. Per user files such as \
-workspace permissions, memories, sessions and powers are never synced.
+repository where every change is reviewed as a merge request. Opt in collections add \
+team knowledge notes, the workspace cli.json and the Kiro reviewer files (REVIEW.md and \
+REVIEW_RULES.yaml at the repository root; commit them after a pull). Per user files such \
+as workspace permissions, memories, sessions and powers are never synced.
 
 Use these tools when the user talks about Kiro configuration, steering, specs, skills, \
 agents, hooks, prompts or settings being pulled, pushed, synced, proposed, validated or \
@@ -93,7 +95,8 @@ Collections = Annotated[
     list[str] | None,
     Field(
         description="Limit to these collections (steering, specs, skills, agents, hooks, "
-        "settings, sandbox, workflows, prompts, agents-md, kiroignore); default: all enabled"
+        "settings, sandbox, workflows, prompts, agents-md, kiroignore, and the opt in "
+        "knowledge, cli-settings and review); default: all enabled"
     ),
 ]
 

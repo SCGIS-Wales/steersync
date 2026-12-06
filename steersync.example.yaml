@@ -49,6 +49,8 @@ gitlab:
 collections:
   settings:
     include: [lsp.json]           # keep mcp.json local to each machine
+  review:
+    enabled: true                 # Kiro reviewer: REVIEW.md and REVIEW_RULES.yaml at the root
   runbooks:
     description: Operational runbooks shared through the central repository
     workspace_path: docs/runbooks
@@ -64,6 +66,10 @@ fleet:                          # steersync fleet: every repository on the machi
   backup_keep_days: 14          # backups taken before a forced pull
   backup_max_bytes: 536870912
   include_global: false         # the ~/.kiro row; --global includes it for one run
+
+kiro:
+  min_cli_version: "3.1.0"      # hooks whose trigger needs a newer kiro-cli get a warning
+  verified_cli_version: "3.8.1" # a newer kiro-cli is reported by doctor --kiro as information
 
 sync:
   prune: true
@@ -86,6 +92,7 @@ lint:
 hook:
   strict: false
   timeout_seconds: 60
+  max_output_chars: 3000        # Kiro passes only the start of longer hook output
 
 logging:
   level: INFO

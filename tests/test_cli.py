@@ -401,3 +401,51 @@ def test_init_and_pull_leave_no_steersync_file_in_the_work_tree(
     listed = git("status", "--porcelain", "--ignored", cwd=in_project, env=env)
     assert "steersync" not in listed
     assert lock_file(in_project).is_file()
+
+
+def test_session_hook_output_is_bounded(runner: CliRunner, in_project: Path) -> None:
+    result = runner.invoke(main, ["pull", "--quiet", "--best-effort"])
+    assert result.exit_code == 0
+    assert len(result.output) <= 3000
+
+
+@pytest.mark.parametrize("limit", [None, 400])
+def test_long_session_hook_output_is_cut(
+    runner: CliRunner,
+    in_project: Path,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    limit: int | None,
+) -> None:
+    if limit is not None:
+        text = config_file.read_text(encoding="utf-8")
+        config_file.write_text(f"{text}hook:\n  max_output_chars: {limit}\n", encoding="utf-8")
+    # Many legacy agents make the once a day Kiro check print a long list of paths.
+    monkeypatch.setenv("STEERSYNC_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("STEERSYNC_NO_KIRO_CHECK", raising=False)
+    agents = in_project / ".kiro" / "agents"
+    agents.mkdir(parents=True)
+    for index in range(80):
+        name = f"legacy-agent-with-a-rather-long-name-{index:03d}.json"
+        (agents / name).write_text(json.dumps({"name": "a", "allowedTools": ["read"]}))
+    result = runner.invoke(main, ["pull", "--quiet", "--best-effort"])
+    assert result.exit_code == 0
+    assert len(result.output) <= (limit or 3000)
+    assert "below the version steersync supports" in result.stderr
+    assert result.stderr.endswith("run steersync pull to see all of it\n")
+
+
+def test_bound_keeps_errors_first() -> None:
+    from steersync.hook_output import bound
+
+    assert bound("out", "err", 100) == ("out", "err")
+    out, err = bound("o" * 300, "e" * 300, 200)
+    assert len(out) + len(err) <= 200
+    assert out == ""
+    assert err.startswith("e")
+    assert err.endswith("run steersync pull to see all of it\n")
+    out, err = bound("o" * 300, "e" * 10, 200)
+    assert err.startswith("e" * 10)
+    assert out.startswith("o")
+    assert len(out) + len(err) <= 200

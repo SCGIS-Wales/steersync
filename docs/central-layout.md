@@ -121,6 +121,7 @@ kiro-config/
 | `agents` | `.kiro/agents/` and `~/.kiro/agents/` | `agents/` | JSON agents need a `name`; `toolsSettings` is flagged as deprecated; prompt files are plain markdown. |
 | `hooks` | `.kiro/hooks/` and `~/.kiro/hooks/` | `hooks/` | `version`, `hooks[]` with `name`, `trigger` (PascalCase V3 triggers) and `action`. |
 | `settings` | `.kiro/settings/` | `settings/` | Only `lsp.json` and `mcp.json` by default; generated files such as a class path export stay local. |
+| `review` | `REVIEW.md` and `REVIEW_RULES.yaml` at the repository root | `review/` | Off by default (`collections.review.enabled: true`). Kiro reviewer guidance and rules; workspace only. Commit them after a pull: Kiro reads them from the point where a branch split from its base. |
 
 ## Day to day
 

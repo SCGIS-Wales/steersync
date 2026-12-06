@@ -113,6 +113,19 @@ def test_schema_export_matches_the_committed_schemas(tmp_path: Path) -> None:
     assert "fileMatchPattern" in printed.output
 
 
+def test_hook_schema_triggers_match_the_lint_rules() -> None:
+    """The exported hook schema and the hook-trigger rule accept the same triggers."""
+    from typing import get_args
+
+    from steersync.kiro_rules import HOOK_TRIGGERS
+    from steersync.schema.hook import HookFile, Trigger
+
+    assert set(get_args(Trigger)) == HOOK_TRIGGERS
+    hook = {"name": "r", "trigger": "SubagentStop", "matcher": "reviewer.*"}
+    action = {"type": "command", "command": "true"}
+    assert HookFile.model_validate({"version": "v1", "hooks": [{**hook, "action": action}]})
+
+
 # --- front matter rules ----------------------------------------------------------------------
 
 

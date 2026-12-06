@@ -20,9 +20,9 @@ from steersync.config import CollectionConfig, Config, LintProfile
 from steersync.fixes import engine
 from steersync.fixes.model import FileFix
 from steersync.interaction import Interaction
-from steersync.lint import LintReport, is_secret_rule, lint_document
+from steersync.lint import LintFinding, LintReport, is_secret_rule, lint_document
 from steersync.paths import backup_root, workspace_collection_dir
-from steersync.steering import FileSpec, discover_files, document_from_bytes
+from steersync.steering import FileSpec, SteeringDocument, discover_files, document_from_bytes
 
 EXIT_FINDINGS = 4
 EXIT_FIX_FAILED = 11
@@ -135,10 +135,22 @@ def targets(
     return found
 
 
+def _lint(
+    doc: SteeringDocument, config: Config, root: Path | None, target: engine.Target
+) -> list[LintFinding]:
+    return lint_document(
+        doc,
+        config.lint,
+        root,
+        profile=cast("LintProfile", target.profile),
+        min_cli_version=config.kiro.min_cli_version,
+    )
+
+
 def _relint(config: Config, root: Path | None) -> engine.Relint:
     def relint(target: engine.Target, text: str) -> Counter[str]:
         doc = document_from_bytes(target.label, text.encode("utf-8"))
-        found = lint_document(doc, config.lint, root, profile=cast("LintProfile", target.profile))
+        found = _lint(doc, config, root, target)
         return Counter(f.rule for f in found)
 
     return relint
@@ -147,7 +159,7 @@ def _relint(config: Config, root: Path | None) -> engine.Relint:
 def _secret(config: Config, root: Path | None) -> Callable[[engine.Target, str], bool]:
     def secret(target: engine.Target, text: str) -> bool:
         doc = document_from_bytes(target.label, text.encode("utf-8"))
-        found = lint_document(doc, config.lint, root, profile=cast("LintProfile", target.profile))
+        found = _lint(doc, config, root, target)
         return any(is_secret_rule(f.rule) for f in found)
 
     return secret
@@ -156,7 +168,7 @@ def _secret(config: Config, root: Path | None) -> Callable[[engine.Target, str],
 def _severities(config: Config, root: Path | None, target: engine.Target) -> Counter[str]:
     """How many errors, warnings and infos ``target`` has now."""
     doc = document_from_bytes(target.label, target.path.read_bytes())
-    found = lint_document(doc, config.lint, root, profile=cast("LintProfile", target.profile))
+    found = _lint(doc, config, root, target)
     return Counter(f.severity for f in found)
 
 
