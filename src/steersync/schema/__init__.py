@@ -9,6 +9,7 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel
 
+from steersync.ci.ci_config import CiConfig
 from steersync.schema.agent import AgentConfig
 from steersync.schema.frontmatter import SkillFrontMatter, SteeringFrontMatter
 from steersync.schema.hook import HookFile
@@ -20,6 +21,7 @@ KINDS: Mapping[str, type[BaseModel]] = {
     "agent": AgentConfig,
     "hook": HookFile,
     "knowledge": KnowledgeNote,
+    "ci": CiConfig,  # steersync-ci.yaml, the CI gate's configuration
 }
 
 

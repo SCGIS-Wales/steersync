@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/SCGIS-Wales/steersync/main/schemas/ci.schema.json
+#
+# steersync-ci.yaml: configuration of the steersync CI gate (`steersync ci ...`).
+# Put it at the root of the central Kiro repository. The gate reads it from the target
+# branch, never from the proposal, so a merge request cannot weaken its own gate.
+# Every key is optional; the values below are the defaults.
+
+version: 1
+
+limits:
+  # Largest file the gate accepts, in bytes (R3).
+  max_file_bytes: 262144
+  # Kiro reads at most 50,000 characters of a Markdown file (R6).
+  max_markdown_chars: 50000
+  # Most files one proposal may change.
+  max_files_per_proposal: 200
+  # Globs (from the repository root) where executable files (mode 100755) are allowed.
+  allow_executable:
+    - "projects/**/skills/*/scripts/**"
+    - "global/skills/*/scripts/**"
+  # File extensions that may hold binary content.
+  allow_binary_ext: [".png", ".svg"]
+
+duplicates:
+  # Files with the same normalised content (R7): gate | advisory | off.
+  exact: gate
+  # Advisory near duplicates (R8): Jaccard similarity of word 5 gram shingles.
+  near_threshold: 0.80
+  # Shingle overlap that reports a shared section between two files.
+  overlap_threshold: 0.50
+  # Texts under this many words are compared with difflib instead of shingles...
+  short_text_words: 40
+  # ...and reported when their similarity ratio reaches this value.
+  short_text_ratio: 0.90
+  # A paragraph of at least this many words found in another file is a repeated rule.
+  rule_min_words: 8
+
+quality:
+  # The 0 to 100 quality score (R11): advisory | gate.
+  mode: advisory
+  # Used only when mode is gate: fail a file graded below this (A, B, C, D or F).
+  fail_below_grade: F
+  # Points per rubric signal. List every signal; the total must be 100.
+  weights:
+    schema: 20           # schema and front matter valid
+    limits: 15           # within Kiro hard limits
+    unique_exact: 10     # not an exact duplicate
+    references: 10       # internal references resolve
+    scoping: 10          # short always included steering; skills say when to use them
+    language: 10         # specific, imperative language
+    uniqueness_near: 5   # not a near duplicate
+    purpose: 5           # first heading followed by a short purpose paragraph
+    examples: 5          # at least one fenced code block or Example section
+    readability: 5       # short sentences
+    ownership: 5         # owner and review-by metadata present and not past
+  # Vague phrases counted against the language signal (per 100 words).
+  hedge_phrases:
+    - "try to"
+    - "if possible"
+    - "maybe"
+    - "perhaps"
+    - "consider"
+    - "might"
+    - "could"
+    - "should probably"
+    - "generally"
+    - "as needed"
+  # Always included steering longer than this loses the scoping points.
+  always_max_lines: 200
+  # Mean sentence length (in words) above which a file loses the readability points.
+  sentence_max_words: 25
+
+staleness:
+  # Fail a proposal that does not contain the current head of the target branch (R9).
+  require_up_to_date: true
+
+housekeeping:
+  # Comment on a proposal idle for this many days (R14).
+  stale_days: 14
+  # Close a proposal idle for this many days.
+  close_after_days: 30
+  # Close a proposal that a newer one from the same user and project supersedes.
+  close_superseded: true
+
+reporting:
+  # Hidden marker that finds the gate's summary note on a merge request.
+  note_marker: "steersync-ci:report v1"
+  # Prefix of the labels the gate sets (for example kiro-gate-overlap).
+  label_prefix: "kiro-gate"
+  # Most findings listed in the summary note; the rest are in the artifacts.
+  max_findings_in_note: 50

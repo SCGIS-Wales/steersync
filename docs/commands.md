@@ -36,6 +36,7 @@ Every command, its options and the exit codes.
 | `steersync show CENTRAL_PATH [--json]` | Print a central file with its collection, scope, last change and the projects that receive it. |
 | `steersync why FILE [--json]` | Where a local Kiro file comes from, the commit it was pulled at, and whether it is unchanged, edited or local only. No network. |
 | `steersync completion bash\|zsh\|fish [--install]` | Print or install a static completion script. For zsh add `fpath=(~/.zfunc $fpath)` and `compinit` to `~/.zshrc`. |
+| `steersync ci mr [--base SHA] [--target-ref REF] [--source-branch NAME] [--out DIR]` | The CI gate for a merge request on the central repository: scope, layout, junk files, secrets, lint and format, Kiro limits, behind the target or conflicting, duplicates and quality scores. Settings come from `steersync-ci.yaml` on the target branch, never from the proposal; fork merge requests are refused. Writes `summary.json`, `junit.xml`, `gl-code-quality.json`, `lint.sarif`, `scores.json`, `duplicates.md` and `fixes.diff`. Exits 20 (scope, layout, junk or secret), 21 (behind or conflicting), 22 (exact duplicate), 4 (lint) or 0. Defaults come from GitLab's `CI_MERGE_REQUEST_*` variables. |
 
 Global options: `--config PATH`, `--log-level`, `--log-format text|json`, `--quiet`.
 `steersync --version` prints the installed version. `pull`, `push`, `status` and `mr` also
@@ -58,4 +59,7 @@ take `--remote-url URL`, the project's own remote, from which the project slug i
 | 9 | GitLab API error or missing token. |
 | 10 | Too old: `doctor --kiro --strict` found the machine or its agents below the supported V3 baseline, or a push found that the central repository needs a newer steersync (`min_client`). |
 | 11 | `lint --fix`: a fix failed verification; that file was left untouched. |
+| 20 | `ci mr`: a change outside the proposal's own folder, a file outside every collection, a junk file (symlink, submodule, executable, binary, too large) or a secret. |
+| 21 | `ci mr`: the proposal is behind the target branch, or a trial merge conflicts. |
+| 22 | `ci mr`: an exact duplicate of another file (with `duplicates.exact: gate`). |
 | 130 | Interrupted (Ctrl-C); a `fleet` summary still lists what completed. |

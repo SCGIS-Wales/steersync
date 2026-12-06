@@ -30,6 +30,14 @@ cli_interop.py       `steersync import` and `export`, over interop.py (Claude, C
 cli_browse.py        `steersync search`, `show` and `why`, over browse.py
 cli_completion.py    `steersync completion` and the completers for collections and backup ids
 support_bundle.py    `steersync doctor --bundle`: the redacted support zip
+ci/                  `steersync ci`: the CI gate for the central repository
+  ├── pipeline.py    run_mr: compose the checks into a Summary and an exit code
+  ├── cli.py         the `ci` group and `ci mr`, writing the reports
+  ├── ci_config.py   steersync-ci.yaml, read from the target branch
+  ├── gitio.py       changed files, trees and blobs, ancestry, trial merges
+  ├── branch.py      a proposal branch name parsed back to project, user and hash
+  ├── layout.py, junk.py, kiro_limits.py, lintgate.py, dupes.py, score.py  the checks
+  └── report_*.py    JUnit, Code Quality, the merge request note and summary.json
 git_checks.py        doctor's path and git edge cases (case, Unicode, long paths, worktrees,
                      submodules, hook managers, GIT_DIR)
 interaction.py       decide once per command whether steersync may prompt

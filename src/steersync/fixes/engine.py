@@ -131,6 +131,7 @@ def plan_fixes(
     select: Sequence[str] = (),
     ignore: Sequence[str] = (),
     allow_dirty: bool = False,
+    keep_line_endings: bool = False,
 ) -> FixPlan:
     """Every fix to make, the unsafe fixes on offer, and what was left alone and why.
 
@@ -148,7 +149,13 @@ def plan_fixes(
         if not candidates:
             continue
         try:
-            original = target.path.read_text("utf-8")
+            original = (
+                # The CI gate reads central files byte for byte, so CRLF shows as a
+                # file-eol fix; a workspace keeps the universal newlines it always had.
+                target.path.read_bytes().decode("utf-8")
+                if keep_line_endings
+                else target.path.read_text("utf-8")
+            )
         except (OSError, UnicodeDecodeError) as exc:
             skipped.append(f"{target.label}: cannot be read as UTF-8 ({exc})")
             continue
