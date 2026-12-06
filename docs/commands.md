@@ -7,7 +7,7 @@ Every command, its options and the exit codes.
 | `steersync setup [--remote URL] [--branch NAME] [--no-mcp] [--no-session-hook] [--no-project]` plus the plan options | One plan for the machine and the current repository, one approval; safe to repeat. |
 | `steersync pull [--force] [--dry-run] [--no-global] [--no-workspace] [--strict] [--best-effort] [-c NAME] [--json]` | Apply central collections locally. `--best-effort` warns and exits 0 on failure. |
 | `steersync push [--dry-run] [--scope global] [--no-lint] [-m WHY] [-c NAME] [--json]` | Propose local collections centrally in one branch; `-m` adds your reason to the merge request. `--from-hook` is used by git hooks and never blocks the push unless strict. |
-| `steersync status [-c NAME] [--json]` | Show adds, updates, deletes and local edits per collection in both directions. |
+| `steersync status [-v] [--global] [--no-lint] [-c NAME] [--json]` | A summary of the current repository: its state, one line per collection with changes to push, to pull or changed on both sides, the open proposals, the lint counts and the next step. `-v` lists the files, the proposal branches and the lint findings. `--global` adds `~/.kiro`. `--json` prints the full plans per collection. |
 | `steersync lint [PATHS] [-c NAME] [--profile P] [--format text\|json\|sarif] [--fix] [--unsafe-fixes] [--diff] [--show-fixes] [--select ID] [--ignore ID] [--allow-dirty]` | Validate every collection with its profile, or explicit paths; `--fix` repairs what is safe (see [Fixing lint findings](https://github.com/SCGIS-Wales/steersync/blob/main/docs/lint.md#fixing-lint-findings)). |
 | `steersync mr [--branch NAME] [--title T] [-c NAME] [--json]` | Open, or find, the GitLab merge request for the pushed proposal branch. Needs the token in `GITLAB_TOKEN` (configurable). |
 | `steersync init [--write-config] [--hook] [--no-exclude] [--kiro] [--mcp-command PATH]` plus the plan options | Prepare a repository: excludes and git hook; `--kiro` also writes the Kiro session hook and MCP server entry into its `.kiro`. The step flags are answers, so with any of them nothing is asked. |
@@ -39,7 +39,7 @@ Global options: `--config PATH`, `--log-level`, `--log-format text|json`, `--qui
 | 2 | Configuration error, a command line usage error, or input needed in a run that cannot prompt (the message names `--yes`). |
 | 3 | git failed. |
 | 4 | Lint findings at or above `lint.fail_level` (default `error`) remain, or `lint --diff` found fixes to make. |
-| 5 | Conflicting changes, a backup that could not be taken, a plan step that failed, or a `fleet` command where at least one repository failed. |
+| 5 | Conflicting changes, a backup that could not be taken, a plan step that failed, or a `fleet` command (or `status`) where at least one repository failed. |
 | 6 | A path escaped the directory it must stay in. |
 | 7 | Central content exceeds the safety limits. |
 | 8 | Timed out waiting for another steersync process. |

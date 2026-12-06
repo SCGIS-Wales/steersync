@@ -152,6 +152,7 @@ class RepoStatus(BaseModel):
     error: str | None = None
     offline: bool = False
     files: tuple[FileChange, ...] = ()
+    proposals: tuple[str, ...] = ()
 
     def is_global(self) -> bool:
         return self.path == GLOBAL_PATH
@@ -185,6 +186,7 @@ class FleetReport(BaseModel):
                     "merge_request": r.merge_request,
                     "offline": r.offline,
                     "error": r.error,
+                    "proposals": list(r.proposals),
                 }
                 for r in self.repositories
             ],
@@ -241,12 +243,15 @@ def _prepare(path: Path, env: Mapping[str, str]) -> _Prepared | RepoStatus:
     return _Prepared(path, config, url, project)
 
 
-def _proposal(
-    snapshot: sync.CentralSnapshot, config: Config, project: str, digest: str
-) -> str | None:
+def _proposals(snapshot: sync.CentralSnapshot, config: Config, project: str) -> tuple[str, ...]:
+    """Every proposal branch for ``project`` in the snapshot (no extra network call)."""
     prefix = config.branch.project_glob(project).rstrip("*")
+    return tuple(b for b in snapshot.branches if b.startswith(prefix))
+
+
+def _proposal(proposals: Iterable[str], config: Config, digest: str) -> str | None:
     short = digest[: config.branch.hash_length]
-    return next((b for b in snapshot.branches if b.startswith(prefix) and short in b), None)
+    return next((b for b in proposals if short in b), None)
 
 
 def _repo_status(
@@ -258,7 +263,8 @@ def _repo_status(
             prepared.config, snapshot, prepared.path, env, project=prepared.project
         )
         diff = three_way(view.collections)
-        proposal = _proposal(snapshot, prepared.config, prepared.project, view.digest)
+        proposals = _proposals(snapshot, prepared.config, prepared.project)
+        proposal = _proposal(proposals, prepared.config, view.digest)
         state = classify(diff.push, diff.pull, len(diff.conflicts), proposed=proposal is not None)
     except SteersyncError as exc:
         return RepoStatus(
@@ -290,6 +296,7 @@ def _repo_status(
         proposal=proposal if state == "proposed" else None,
         offline=snapshot.offline,
         files=diff.files,
+        proposals=proposals,
     )
 
 

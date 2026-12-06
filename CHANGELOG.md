@@ -5,6 +5,26 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `steersync status` is a summary. It shows the central repository, the state of the
+  repository, one line per collection with changes (to push, to pull, changed on both
+  sides), the number of open proposals, the lint counts and the next step. Files, proposal
+  branch names and lint findings are listed with `-v`. `~/.kiro` is shown only with
+  `--global` (or `fleet.include_global: true`). Outside a repository it prints one line that
+  points to `steersync fleet`. It exits 5 when the repository is in state `error`, as
+  `steersync fleet status` does. `status --json` is unchanged.
+
+### Added
+
+- `steersync fleet status --json` gives each repository a `proposals` list: every open
+  proposal branch of its project on the central repository.
+
+### Fixed
+
+- The warning about other open proposals is one line on standard error, with a count
+  and no branch names (`steersync status -v` lists them). It is no longer printed twice.
+
 ## [0.11.0] - 2026-11-26
 
 ### Changed (breaking)
