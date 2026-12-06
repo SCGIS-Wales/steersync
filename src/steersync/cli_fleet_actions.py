@@ -1,53 +1,28 @@
-"""Push, pull, restore and the interactive overview of ``steersync fleet``.
+"""``steersync fleet push``, ``pull`` and ``restore`` on the command line.
 
 Push and pull build one plan (a step per repository, :mod:`steersync.fleet_plan`), show it
-and ask once. The interactive overview uses questionary; every prompt goes through a
-:class:`Prompts` value, so the flows are tested with scripted answers.
+and ask once. The full screen application (:mod:`steersync.fleet_app`) does the same work
+without the plan: selecting rows and pressing a key is the approval there.
 """
 
 import itertools
 import json
 import os
-import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import NamedTuple
 
 import click
 
-from steersync import backups, fleet, fleet_plan, plan_flow, plan_select, progress_ui, registry
-from steersync.cli_fleet import EXIT_PARTIAL, global_option, wants_global
+from steersync import backups, fleet, fleet_plan, plan_flow, progress_ui, registry
+from steersync.cli_fleet import _machine_config, global_option, wants_global
 from steersync.cli_fleet import fleet as fleet_group
 from steersync.cli_options import plan_options
 from steersync.cli_plan import run_plan
-from steersync.config import Config, load_config
-from steersync.errors import SteersyncError
 from steersync.fleet import FleetReport, Outcome, RepoStatus
 from steersync.paths import backup_root, registry_path
-from steersync.plan import Plan, pending, run_steps
 from steersync.progress import OnTick
 from steersync.retry import RetryEvent
-
-
-class Prompts(NamedTuple):
-    """Each returns the answer, or None when the user cancelled (Ctrl C, Escape)."""
-
-    select: Callable[[str, list[str]], str | None]
-    checkbox: Callable[..., list[str] | None]
-    text: Callable[[str], str | None]
-    confirm: Callable[[str, bool], bool | None]
-
-
-def questionary_prompts() -> Prompts:
-    import questionary  # noqa: PLC0415 - interface library, loaded on demand
-
-    return Prompts(
-        select=lambda message, choices: questionary.select(message, choices=choices).ask(),
-        checkbox=lambda message, choices: questionary.checkbox(message, choices=choices).ask(),
-        text=lambda message: questionary.text(message).ask(),
-        confirm=lambda message, default: questionary.confirm(message, default=default).ask(),
-    )
 
 
 def global_path() -> str:
@@ -136,13 +111,6 @@ repo_option = click.option(
 def _quiet() -> bool:
     context = click.get_current_context(silent=True)
     return bool(context is not None and context.find_root().params.get("quiet"))
-
-
-def _machine_config() -> Config:
-    try:
-        return load_config(workspace_root=None, env=os.environ)
-    except SteersyncError:
-        return Config()
 
 
 def _run_fleet(
@@ -281,82 +249,3 @@ def fleet_restore(stamp: str | None, list_only: bool, repo: Path | None, yes: bo
 restore_command = click.Command(
     "restore", callback=fleet_restore.callback, params=fleet_restore.params, help=fleet_restore.help
 )
-
-
-# --- interactive overview -------------------------------------------------------------------
-
-PUSH, PULL, DETAILS, REFRESH, QUIT = (
-    "Push selected repositories",
-    "Pull selected repositories",
-    "Show details for one repository",
-    "Refresh",
-    "Quit",
-)
-
-Build = Callable[[fleet_plan.Action, Sequence[RepoStatus]], tuple[Plan, list[Outcome]]]
-
-
-def overview(
-    prompts: Prompts,
-    collect: Callable[[], FleetReport],
-    render: Callable[[FleetReport], None],
-    show_details: Callable[[RepoStatus], None],
-    build: Build,
-) -> list[Outcome]:
-    """The interactive loop; push and pull are one plan and one checkbox each."""
-    report = collect()
-    produced: list[Outcome] = []
-    while True:
-        render(report)
-        action = prompts.select("What next?", [PUSH, PULL, DETAILS, REFRESH, QUIT])
-        if action in {None, QUIT}:
-            return produced
-        if action == REFRESH:
-            report = collect()
-            continue
-        rows = list(report.repositories)
-        if action == DETAILS:
-            label = prompts.select("Which repository?", [r.path for r in rows])
-            for row in rows:
-                if row.path == label:
-                    show_details(row)
-            continue
-        verb: fleet_plan.Action = "push" if action == PUSH else "pull"
-        plan, sink = build(verb, rows)
-        if not pending(plan):
-            click.echo(f"nothing to {verb}")
-            continue
-        picked = plan_select.select_steps(plan, None, checkbox=prompts.checkbox)
-        if not picked:
-            continue
-        results = run_steps(plan, picked)
-        produced.extend(sink)
-        _summary(sink, as_json=False)
-        if any(r.interrupted for r in results):
-            return produced
-        report = collect()
-
-
-@click.command("interactive")
-def interactive() -> None:
-    """The interactive overview (used by bare `steersync fleet` on a terminal)."""
-    from rich.console import Console  # noqa: PLC0415 - interface library, on demand
-
-    from steersync import fleet_ui  # noqa: PLC0415
-
-    console = Console(highlight=False)
-    home = str(Path.home())
-
-    def build(action: fleet_plan.Action, rows: Sequence[RepoStatus]) -> tuple[Plan, list[Outcome]]:
-        sink: list[Outcome] = []
-        return fleet_plan.build_fleet_plan(action, rows, os.environ, sink=sink, home=home), sink
-
-    outcomes = overview(
-        questionary_prompts(),
-        lambda: _report(os.environ),
-        lambda report: fleet_ui.render(report, console, home=home),
-        lambda row: fleet_ui.details(row, console),
-        build,
-    )
-    if any(o.status == "failed" for o in outcomes):
-        sys.exit(EXIT_PARTIAL)

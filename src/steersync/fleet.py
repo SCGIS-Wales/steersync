@@ -16,12 +16,12 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
-from steersync import gitops, sync
+from steersync import gitlab, gitops, sync
 from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
 from steersync.progress import OnTick
 from steersync.registry import is_work_tree
-from steersync.retry import RetryEvent
+from steersync.retry import RetryEvent, RetryPolicy
 from steersync.steering import file_digest
 
 log = logging.getLogger(__name__)
@@ -154,6 +154,7 @@ class RepoStatus(BaseModel):
     offline: bool = False
     files: tuple[FileChange, ...] = ()
     proposals: tuple[str, ...] = ()
+    merge_request_iid: int | None = None
 
     def is_global(self) -> bool:
         return self.path == GLOBAL_PATH
@@ -185,6 +186,7 @@ class FleetReport(BaseModel):
                     "conflicts": list(r.conflicts),
                     "proposal": r.proposal,
                     "merge_request": r.merge_request,
+                    "merge_request_iid": r.merge_request_iid,
                     "offline": r.offline,
                     "error": r.error,
                     "proposals": list(r.proposals),
@@ -331,6 +333,30 @@ def _global_status(
     )
 
 
+def _with_merge_requests(
+    found: list[RepoStatus], config: Config, env: Mapping[str, str], url: str
+) -> list[RepoStatus]:
+    """Rows with a proposal get its open merge request (URL and number), one API call per
+    remote and only with a token. Any failure is logged at DEBUG and leaves them as they are.
+    """
+    if not any(row.proposal for row in found) or not gitlab.token_available(config, env):
+        return found
+    try:
+        client = gitlab.resolve_client(config, env, url)
+        # A status view must not wait through retries; one attempt, no backoff.
+        client = client._replace(policy=RetryPolicy(attempts=1, base_delay=0.0, max_delay=0.0))
+        by_branch = {mr.source_branch: mr for mr in gitlab.open_merge_requests(client)}
+    except SteersyncError as exc:
+        log.debug("no merge requests for %s: %s", gitops.redact_url(url), exc)
+        return found
+    return [
+        row
+        if (mr := by_branch.get(row.proposal or "")) is None
+        else row.model_copy(update={"merge_request": mr.url, "merge_request_iid": mr.iid})
+        for row in found
+    ]
+
+
 def workers(config: Config) -> int:
     return config.fleet.max_workers or min(8, os.cpu_count() or 1)
 
@@ -413,6 +439,8 @@ def collect(
             return RemoteStatus(
                 url=redacted, commit=None, offline=False, cache_age_seconds=None, error=message
             ), failed
+        if not snapshot.offline:
+            found = _with_merge_requests(found, config, env, url)
         on_event((redacted, "done", "offline: cached copy" if snapshot.offline else "ok"))
         age = None if snapshot.age_seconds == float("inf") else round(snapshot.age_seconds, 1)
         return RemoteStatus(

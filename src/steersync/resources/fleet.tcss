@@ -1,0 +1,121 @@
+/* steersync fleet: one screen. The table, the detail pane, the progress line and the key
+   bar are always in place; fleet_view.layout() picks the place of the detail pane. */
+
+#title {
+    height: 1;
+    padding: 0 1;
+    text-style: bold;
+}
+
+#headline {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
+
+#main {
+    height: 1fr;
+    layout: vertical;
+}
+
+#main.-side {
+    layout: horizontal;
+}
+
+#repos {
+    width: 1fr;
+    height: 1fr;
+}
+
+#empty {
+    width: 1fr;
+    height: 1fr;
+    content-align: center middle;
+    color: $text-muted;
+}
+
+#detail {
+    padding: 0 1;
+    overflow-y: auto;
+    border-left: solid $primary-background;
+}
+
+#main.-side #detail {
+    width: 34%;
+    max-width: 60;
+    height: 1fr;
+}
+
+#main.-below #detail {
+    width: 1fr;
+    height: 10;
+    border-left: none;
+    border-top: solid $primary-background;
+}
+
+#filter {
+    height: 3;
+}
+
+#log {
+    height: 8;
+    border-top: solid $primary-background;
+}
+
+#progress {
+    height: 1;
+    padding: 0 1;
+}
+
+#status {
+    width: 1fr;
+    height: 1;
+}
+
+#total {
+    width: auto;
+    height: 1;
+}
+
+TextScreen {
+    align: center middle;
+}
+
+TextScreen #text {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 1 2;
+    background: $panel;
+    border: round $primary;
+}
+
+OverwriteScreen {
+    align: center middle;
+}
+
+OverwriteScreen #question {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 100%;
+    padding: 1 2;
+    background: $panel;
+    border: round $error;
+}
+
+OverwriteScreen #files {
+    padding: 1 0;
+}
+
+OverwriteScreen #buttons {
+    height: auto;
+    width: auto;
+    padding-top: 1;
+}
+
+OverwriteScreen Button {
+    margin-right: 2;
+}

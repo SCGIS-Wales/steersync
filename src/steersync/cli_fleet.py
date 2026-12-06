@@ -1,10 +1,11 @@
 """`steersync fleet`: every repository steersync has worked in on this machine.
 
-The group is registered on the main command in :mod:`steersync.cli`. The rich and
-questionary based interface lives in :mod:`steersync.fleet_ui` and is imported only when
-needed, so other commands keep their start up time.
+The group is registered on the main command in :mod:`steersync.cli`. The plain table lives
+in :mod:`steersync.fleet_ui` and the full screen application in :mod:`steersync.fleet_app`;
+both are imported only when needed, so other commands keep their start up time.
 """
 
+import itertools
 import json
 import os
 import sys
@@ -13,13 +14,15 @@ from pathlib import Path
 
 import click
 
-from steersync import discovery, registry
+from steersync import __version__, discovery, fleet_view, registry, sync
 from steersync import fleet as fleet_core
 from steersync.cli_common import _bootstrap
-from steersync.config import load_config
+from steersync.config import Config, load_config
 from steersync.errors import SteersyncError
+from steersync.fleet_view import ui_mode
 from steersync.logging_utils import configure_logging
 from steersync.paths import registry_path
+from steersync.progress import OnTick
 from steersync.retry import RetryEvent
 
 GLOBAL_KEY = "steersync.fleet.include_global"
@@ -53,12 +56,17 @@ def wants_global(*, forced: bool = False) -> bool | None:
 
 @click.group("fleet", invoke_without_command=True)
 @global_option
+@click.option(
+    "--plain",
+    is_flag=True,
+    help="Print the status table instead of opening the full screen application.",
+)
 @click.pass_context
-def fleet(ctx: click.Context) -> None:
+def fleet(ctx: click.Context, plain: bool) -> None:
     """Every repository set up for steersync on this machine: status, push and pull.
 
-    Without a subcommand on a terminal this opens the interactive overview; otherwise it
-    prints the status table.
+    Without a subcommand on a terminal this opens the full screen application; with
+    --plain, ui.mode plain, a pipe, TERM=dumb or CI set it prints the status table.
     """
     params = ctx.find_root().params
     # Warnings and errors only by default: per repository INFO lines would drown the table.
@@ -68,12 +76,71 @@ def fleet(ctx: click.Context) -> None:
         quiet=bool(params.get("quiet")),
     )
     if ctx.invoked_subcommand is None:
-        if sys.stdin.isatty() and sys.stdout.isatty():
-            from steersync.cli_fleet_actions import interactive  # noqa: PLC0415 - lazy UI
-
-            ctx.invoke(interactive)
+        config = _machine_config()
+        mode = ui_mode(
+            config.ui.mode,
+            stdin_tty=sys.stdin.isatty(),
+            stdout_tty=sys.stdout.isatty(),
+            plain_flag=plain,
+            env=os.environ,
+        )
+        if mode == "tui":
+            _application(config)
         else:
             ctx.invoke(fleet_status)
+
+
+def _machine_config() -> Config:
+    try:
+        return load_config(workspace_root=None, env=os.environ)
+    except SteersyncError:
+        return Config()
+
+
+def _application(config: Config) -> None:
+    """Run the full screen application, then print what it did and exit 5 on a failure."""
+    import webbrowser  # noqa: PLC0415 - only the application opens merge requests
+
+    from steersync import fleet_app  # noqa: PLC0415 - Textual loads only here
+    from steersync.cli_fleet_actions import _summary  # noqa: PLC0415 - imports this module
+
+    env = os.environ
+    entries = registry.load(registry_path(env)).paths()
+    collected = itertools.count()
+
+    def collect(include_global: bool) -> fleet_core.FleetReport:
+        # The first view may use a fresh cache; every later one (r, g, after a batch)
+        # reads the central repository again.
+        refresh = None if next(collected) == 0 else True
+        return fleet_core.collect(entries, env, refresh=refresh, include_global=include_global)
+
+    def run(
+        action: fleet_view.Action, row: fleet_core.RepoStatus, on_tick: OnTick
+    ) -> fleet_core.Outcome:
+        if action == "push":
+            return fleet_core.push_one(row, env, on_tick=on_tick)
+        return fleet_core.pull_one(row, env, overwrite=action == "overwrite", on_tick=on_tick)
+
+    learned = config.ui.progress.model_copy(
+        update={"expected_seconds": sync.expected_seconds(config, env)}
+    )
+    included = wants_global()
+    outcomes = fleet_app.run(
+        fleet_app.Deps(
+            collect=collect,
+            run=run,
+            open_url=webbrowser.open,
+            copy=None,
+            version=__version__,
+            home=str(Path.home()),
+            ui=config.ui.model_copy(update={"progress": learned}),
+            include_global=config.fleet.include_global if included is None else included,
+        )
+    )
+    if outcomes:
+        _summary(outcomes, as_json=False)
+    if any(o.status == "failed" for o in outcomes):
+        sys.exit(EXIT_PARTIAL)
 
 
 @fleet.command("list")

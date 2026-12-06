@@ -118,7 +118,7 @@ def test_error_in_one_repository_does_not_stop_others(
 
 
 @pytest.mark.parametrize("width", [72, 80, 100, 120, 160])
-def test_table_never_crops_the_note(fleet_env: dict[str, Path], width: int) -> None:
+def test_table_fits_and_lists_errors_below(fleet_env: dict[str, Path], width: int) -> None:
     import io
     import os
 
@@ -130,16 +130,58 @@ def test_table_never_crops_the_note(fleet_env: dict[str, Path], width: int) -> N
     report = fleet.collect(registry.load(registry_path(os.environ)).paths(), os.environ)
     # Plain text even when FORCE_COLOR is set (as in CI): escape codes are not columns.
     console = Console(file=io.StringIO(), width=width, force_terminal=False, color_system=None)
-    console.print(fleet_ui.table(report, width=width))
+    fleet_ui.render(report, console)
     lines = console.file.getvalue().splitlines()  # type: ignore[attr-defined]
     assert all(len(line) <= width for line in lines)
+    missing = next(r for r in report.repositories if r.state == "missing")
+    assert "".join(lines).count("path no longer exists") == 1  # once, under the table
     if width < 120:
-        return  # narrow: rich folds every column, including the headings
-    start = lines[0].index("Note")
-    notes = "".join(line[start:].strip() for line in lines[2:])
-    proposed = next(r for r in report.repositories if r.state == "proposed")
-    assert proposed.proposal
-    assert proposed.proposal in notes
+        return  # narrow: rich folds the names, and the headings with them
+    heading = next(line for line in lines if "Proposal" in line)
+    assert heading.split() == ["#", "Repository", "Project", "State", "Push", "Pull", "Proposal"]
+    proposed = next(line for line in lines if "◆ proposed" in line)
+    assert proposed.rstrip().endswith("1 open")
+    assert f"{missing.path}: {missing.error}" in fleet_ui.problems(report)
+
+
+def test_merge_requests_are_looked_up_once_per_remote(
+    fleet_env: dict[str, Path], config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from steersync import gitlab, registry
+    from steersync.errors import GitLabError
+    from steersync.paths import registry_path
+
+    config_file.write_text(
+        config_file.read_text() + "gitlab:\n  api_url: https://gitlab.example.com/api/v4\n"
+    )
+    paths = registry.load(registry_path(os.environ)).paths()
+    without = fleet.collect(paths, os.environ)
+    proposal = next(r.proposal for r in without.repositories if r.state == "proposed")
+    assert all(r.merge_request_iid is None for r in without.repositories)  # no token
+    calls: list[str] = []
+
+    def found(client: gitlab.GitLabClient, **_: object) -> list[gitlab.MergeRequest]:
+        calls.append(client.api_url)
+        assert client.policy.attempts == 1
+        url = "https://gitlab.example.com/acme/configs/-/merge_requests/9"
+        return [gitlab.MergeRequest(9, url, str(proposal), "main", "t", "opened")]
+
+    monkeypatch.setenv("GITLAB_TOKEN", "test-token")
+    monkeypatch.setattr(gitlab, "open_merge_requests", found)
+    rows = {r.state: r for r in fleet.collect(paths, os.environ).repositories}
+    assert calls == ["https://gitlab.example.com/api/v4"]
+    assert rows["proposed"].merge_request_iid == 9
+    assert rows["proposed"].merge_request
+    assert rows["local-ahead"].merge_request_iid is None
+
+    def broken(client: gitlab.GitLabClient, **_: object) -> list[gitlab.MergeRequest]:
+        raise GitLabError("GitLab API GET merge_requests failed: 503")
+
+    monkeypatch.setattr(gitlab, "open_merge_requests", broken)
+    rows = {r.state: r for r in fleet.collect(paths, os.environ).repositories}
+    assert rows["proposed"].merge_request_iid is None
 
 
 @pytest.mark.parametrize(
