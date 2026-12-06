@@ -408,6 +408,9 @@ class BranchConfig(_Strict):
     user_from: tuple[UserSource, ...] = ("os", "email", "name")
     # Warn when another proposal branch for the same project is still on the remote.
     warn_existing: bool = True
+    # After a successful push, delete your own earlier proposal branches for the same
+    # project (and close their merge requests when a GitLab token is set).
+    supersede_own: bool = True
 
     @field_validator("template")
     @classmethod

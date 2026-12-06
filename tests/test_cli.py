@@ -176,7 +176,12 @@ def test_pull_push_status_round_trip(
     assert runner.invoke(main, ["--quiet", "pull", "--dry-run"]).exit_code == 0
 
 
-def test_other_proposals_are_one_line(runner: CliRunner, in_project: Path) -> None:
+def test_other_proposals_are_one_line(
+    runner: CliRunner, in_project: Path, config_file: Path
+) -> None:
+    # Keep earlier proposals: by default a new push replaces them.
+    text = config_file.read_text(encoding="utf-8")
+    config_file.write_text(text + "branch:\n  supersede_own: false\n", encoding="utf-8")
     steering = in_project / ".kiro" / "steering"
     steering.mkdir(parents=True, exist_ok=True)
     for n in range(3):  # three pushes with different content leave two earlier proposals
@@ -188,6 +193,23 @@ def test_other_proposals_are_one_line(runner: CliRunner, in_project: Path) -> No
     assert lines[0].startswith("note: 2 other open proposals for ")
     assert lines[0].endswith("(steersync status -v lists them)")
     assert "kiro-config/" not in result.stderr
+
+
+def test_push_says_it_replaced_earlier_proposals_in_one_line(
+    runner: CliRunner, in_project: Path
+) -> None:
+    steering = in_project / ".kiro" / "steering"
+    steering.mkdir(parents=True, exist_ok=True)
+    for n in range(2):
+        (steering / "note.md").write_text(f"# Note\n\nEdit {n}.\n", encoding="utf-8")
+        result = runner.invoke(main, ["push"])
+        assert result.exit_code == 0, result.output
+    lines = [line for line in result.output.splitlines() if "proposal" in line]
+    assert len(lines) == 1
+    assert lines[0].endswith("; replaced 1 earlier proposal of yours")
+    (steering / "note.md").write_text("# Note\n\nEdit 2.\n", encoding="utf-8")
+    dry = runner.invoke(main, ["push", "--dry-run"])
+    assert "would replace 1 earlier proposal of yours" in dry.output
 
 
 def test_status_is_a_summary(fleet_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:

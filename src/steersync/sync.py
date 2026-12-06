@@ -9,6 +9,7 @@ import contextlib
 import functools
 import logging
 import os
+import re
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
@@ -167,6 +168,9 @@ class PushResult(NamedTuple):
     merge_request_note: str = ""
     # Title and description of the commit and merge request.
     proposal: ProposalText | None = None
+    # Your own earlier proposal branches for the project that this push deleted (a dry
+    # run: would delete). They are not in ``existing_branches``.
+    superseded: tuple[str, ...] = ()
 
 
 class StatusResult(NamedTuple):
@@ -841,7 +845,15 @@ def _propose(
         default_branch=config.remote.default_branch,
         reason=message,
     )
-    existing = _other_proposals(config, url, project, branch, git_env)
+    others = (
+        _other_proposals(config, url, project, branch, git_env)
+        if config.branch.warn_existing or config.branch.supersede_own
+        else ()
+    )
+    earlier = (
+        own_earlier(config, project, user, others, branch) if config.branch.supersede_own else ()
+    )
+    existing = _still_open(config, others, ())
     if dry_run:
         return PushResult(
             "dry-run",
@@ -852,9 +864,11 @@ def _propose(
             digest,
             plan,
             report,
-            f"would push {plan.change_count} change(s)",
-            existing,
+            f"would push {plan.change_count} change(s)"
+            + (f"; would replace {_earlier(len(earlier))}" if earlier else ""),
+            _still_open(config, others, earlier),
             proposal=text,
+            superseded=earlier,
         )
     if gitops.remote_branch_exists(config, url, branch, env=git_env):
         emit(Tick("merge-request", None, "confirming the merge request"))
@@ -945,6 +959,16 @@ def _propose(
         )
     emit(Tick("merge-request", None, "confirming the merge request"))
     mr_url, mr_note = _merge_request_for(config, environment, url, branch, text)
+    superseded = _supersede(
+        config,
+        environment,
+        url,
+        earlier,
+        f"Superseded by {mr_url or branch}",
+        delete=lambda name: gitops.delete_remote_branch(
+            config, cache_dir, url=url, branch=name, env=cache_env
+        ),
+    )
     return PushResult(
         "pushed",
         project,
@@ -955,11 +979,13 @@ def _propose(
         plan,
         report,
         f"pushed {plan.change_count} change(s) to {branch}"
-        + ("" if options_delivered or not options else " (push options not accepted by remote)"),
-        existing,
+        + ("" if options_delivered or not options else " (push options not accepted by remote)")
+        + (f"; replaced {_earlier(len(superseded))}" if superseded else ""),
+        _still_open(config, others, superseded),
         mr_url,
         mr_note,
         text,
+        superseded,
     )
 
 
@@ -967,12 +993,105 @@ push = _with_cache_lock(_push_unlocked)
 """Propose the selected local collections as one branch (and merge request) centrally."""
 
 
+_HEX_RUN = re.compile(r"[0-9a-f]+")
+
+
+def _hex_windows(name: str, length: int) -> set[str]:
+    """Every run of exactly ``length`` lowercase hexadecimal characters inside ``name``."""
+    return {
+        run[start : start + length]
+        for run in _HEX_RUN.findall(name)
+        for start in range(len(run) - length + 1)
+    }
+
+
+def own_earlier(
+    config: Config, project: str, user: str, branches: Sequence[str], current: str
+) -> tuple[str, ...]:
+    """The branches other than ``current`` that this user's push to ``project`` would name.
+
+    A branch matches only when it equals ``build_branch_name`` for this project and user
+    with some hash of ``branch.hash_length`` hexadecimal characters, so another user's
+    branch, another spelling of the user or an unrelated branch never matches. The default
+    branch never matches.
+    """
+    protected = {current, config.remote.default_branch}
+    return tuple(
+        name
+        for name in branches
+        if name not in protected
+        and any(
+            gitops.build_branch_name(config, project=project, user=user, content_hash=digest)
+            == name
+            for digest in _hex_windows(name, config.branch.hash_length)
+        )
+    )
+
+
+def _earlier(count: int) -> str:
+    return f"{count} earlier proposal{'' if count == 1 else 's'} of yours"
+
+
+def _still_open(
+    config: Config, others: Sequence[str], superseded: Sequence[str]
+) -> tuple[str, ...]:
+    """The other proposals to warn about: none when the warning is off."""
+    if not config.branch.warn_existing:
+        return ()
+    gone = set(superseded)
+    return tuple(name for name in others if name not in gone)
+
+
+def _close_superseded(
+    config: Config, env: Mapping[str, str], url: str, branches: Sequence[str], note: str
+) -> None:
+    """Close the open merge requests of ``branches`` with ``note`` when a token is set."""
+    if not gitlab.token_available(config, env):
+        return
+    try:
+        client = gitlab.resolve_client(config, env, url)
+        requests = gitlab.open_merge_requests(client, source_branches=branches)
+    except (GitLabError, ConfigError) as exc:
+        log.warning("could not close your earlier merge requests: %s", exc)
+        return
+    for request in requests:
+        try:
+            gitlab.close_merge_request(client, request.iid, note)
+        except GitLabError as exc:
+            log.warning("could not close merge request !%d: %s", request.iid, exc)
+
+
+def _supersede(
+    config: Config,
+    env: Mapping[str, str],
+    url: str,
+    branches: Sequence[str],
+    note: str,
+    *,
+    delete: Callable[[str], None],
+) -> tuple[str, ...]:
+    """Close the merge requests of ``branches``, then delete them; return the deleted ones.
+
+    Failures are warnings: the push that replaced them has already succeeded.
+    """
+    if not branches:
+        return ()
+    _close_superseded(config, env, url, branches, note)
+    deleted: list[str] = []
+    for name in branches:
+        try:
+            delete(name)
+        except GitError as exc:
+            log.warning("could not delete your earlier proposal %s: %s", name, exc)
+            continue
+        deleted.append(name)
+    return tuple(deleted)
+
+
 def _other_proposals(
     config: Config, url: str, project: str, branch: str, git_env: Mapping[str, str]
 ) -> tuple[str, ...]:
     """Return the other proposal branches for ``project`` still on the remote."""
-    if not config.branch.warn_existing:
-        return ()
     pattern = config.branch.project_glob(project)
     try:
         found = gitops.list_remote_branches(config, url, pattern, env=git_env)
@@ -1078,7 +1197,11 @@ def merge_request(
         text = proposal.fallback(project, branch)
     if not gitops.remote_branch_exists(config, url, branch, env=git_env):
         raise GitLabError(f"branch {branch} is not on the central remote yet; run steersync push")
-    others = _other_proposals(config, url, project, branch, git_env)
+    others = (
+        _other_proposals(config, url, project, branch, git_env)
+        if config.branch.warn_existing
+        else ()
+    )
     mr, created = gitlab.ensure_merge_request(
         client,
         config,

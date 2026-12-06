@@ -1,11 +1,16 @@
+import email.message
+import io
 import json
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 from steersync import gitops, paths, sync
 from steersync.config import Config, load_config
-from steersync.errors import ConfigError, LintError, SyncConflictError
+from steersync.errors import ConfigError, GitError, LintError, SyncConflictError
 from steersync.paths import global_lock_path, global_steering_dir
 from steersync.progress import Tick, load_timings
 from tests.conftest import (
@@ -452,3 +457,324 @@ def test_refresh_central_reports_refresh_ticks(
         sync.refresh_central(config, env, str(central), on_tick=ticks.append)
     assert ticks[0] == Tick("refresh", None, "refreshing the central repository")
     assert {t.phase for t in ticks} == {"refresh"}
+
+
+# --- a new proposal replaces your earlier ones -------------------------------------------
+
+MINE = f"kiro-config/{PROJECT_SLUG}/tester-0a1b2c3d"
+THEIRS = f"kiro-config/{PROJECT_SLUG}/someoneelse-0a1b2c3d"
+
+
+def _central_branches(central: Path, env: dict[str, str]) -> set[str]:
+    listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=central, env=env)
+    return set(listed.splitlines())
+
+
+def _proposals(central: Path, env: dict[str, str]) -> list[str]:
+    return sorted(name for name in _central_branches(central, env) if name.startswith("kiro-"))
+
+
+def _note(project: Path, text: str) -> None:
+    steering = project / ".kiro" / "steering"
+    steering.mkdir(parents=True, exist_ok=True)
+    (steering / "note.md").write_text(f"# Note\n\n{text}\n", encoding="utf-8")
+
+
+def _branch_on_central(central: Path, env: dict[str, str], name: str) -> None:
+    git("branch", name, "main", cwd=central, env=env)
+
+
+def _config_with(config_file: Path, env: dict[str, str], extra: str) -> Config:
+    config_file.write_text(config_file.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    return load_config(env=env, explicit=config_file)
+
+
+def test_second_push_replaces_the_first(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+    _note(project, "Two.")
+    second = sync.push(config, workspace_root=project, env=env)
+    assert first.status == second.status == "pushed"
+    assert _proposals(central, env) == [second.branch]
+    assert second.superseded == (first.branch,)
+    assert second.existing_branches == ()
+    assert second.message.endswith("; replaced 1 earlier proposal of yours")
+    assert "main" in _central_branches(central, env)
+
+
+def test_dry_run_lists_what_would_be_replaced(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+    _note(project, "Two.")
+    dry = sync.push(config, workspace_root=project, env=env, dry_run=True)
+    assert dry.status == "dry-run"
+    assert dry.superseded == (first.branch,)
+    assert dry.existing_branches == ()
+    assert dry.message.endswith("; would replace 1 earlier proposal of yours")
+    assert _proposals(central, env) == [first.branch]
+
+
+def test_supersede_can_be_switched_off(
+    config_file: Path, env: dict[str, str], project: Path, central: Path
+) -> None:
+    config = _config_with(config_file, env, "branch:\n  supersede_own: false\n")
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+    _note(project, "Two.")
+    second = sync.push(config, workspace_root=project, env=env)
+    assert second.superseded == ()
+    assert second.existing_branches == (first.branch,)
+    assert "replaced" not in second.message
+    assert _proposals(central, env) == sorted([str(first.branch), str(second.branch)])
+
+
+def test_supersede_works_without_the_warning(
+    config_file: Path, env: dict[str, str], project: Path, central: Path
+) -> None:
+    config = _config_with(config_file, env, "branch:\n  warn_existing: false\n")
+    _branch_on_central(central, env, THEIRS)
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+    _note(project, "Two.")
+    second = sync.push(config, workspace_root=project, env=env)
+    assert second.superseded == (first.branch,)
+    assert second.existing_branches == ()
+    assert _proposals(central, env) == sorted([THEIRS, str(second.branch)])
+
+
+def test_other_users_proposals_are_kept(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    others = {
+        THEIRS,
+        f"kiro-config/{PROJECT_SLUG}/tester-corp-example-com-bb86599c",
+        f"kiro-config/{PROJECT_SLUG}/testers-0a1b2c3d",
+        f"kiro-config/{PROJECT_SLUG}/tester-0a1b2c3d-extra",
+        f"kiro-config/{PROJECT_SLUG}/tester-notahash",
+        f"kiro-config/{PROJECT_SLUG}-fork/tester-0a1b2c3d",
+        "kiro-config/acme/platform/other/tester-0a1b2c3d",
+        "kiro-config/global/tester-0a1b2c3d",
+        "feature/tester-0a1b2c3d",
+        "release",
+    }
+    for name in [*others, MINE]:
+        _branch_on_central(central, env, name)
+    _note(project, "One.")
+    pushed = sync.push(config, workspace_root=project, env=env)
+    assert pushed.superseded == (MINE,)
+    assert _central_branches(central, env) == {*others, "main", pushed.branch}
+    assert set(pushed.existing_branches) == {
+        name for name in others if name.startswith(f"kiro-config/{PROJECT_SLUG}/")
+    }
+
+
+def test_nothing_is_replaced_unless_the_push_succeeds(
+    config: Config,
+    env: dict[str, str],
+    project: Path,
+    central: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+    _branch_on_central(central, env, MINE)
+    again = sync.push(config, workspace_root=project, env=env)
+    assert again.status == "already-proposed"
+    assert again.superseded == ()
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise GitError("git push failed (1): remote rejected")
+
+    _note(project, "Two.")
+    monkeypatch.setattr(gitops, "push_branch", refused)
+    with pytest.raises(GitError):
+        sync.push(config, workspace_root=project, env=env)
+    assert _proposals(central, env) == sorted([str(first.branch), MINE])
+
+
+def test_a_failed_delete_is_one_warning(
+    config: Config,
+    env: dict[str, str],
+    project: Path,
+    central: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _note(project, "One.")
+    first = sync.push(config, workspace_root=project, env=env)
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise GitError("git push failed (1): protected branch")
+
+    monkeypatch.setattr(gitops, "delete_remote_branch", refused)
+    _note(project, "Two.")
+    with caplog.at_level("WARNING", logger="steersync.sync"):
+        second = sync.push(config, workspace_root=project, env=env)
+    assert second.status == "pushed"
+    assert second.superseded == ()
+    assert second.existing_branches == (first.branch,)
+    warnings = [r.getMessage() for r in caplog.records if r.name == "steersync.sync"]
+    assert len(warnings) == 1
+    assert "protected branch" in warnings[0]
+    assert str(first.branch) in warnings[0]
+
+
+def test_deleting_a_branch_that_is_gone_succeeds(
+    config: Config, env: dict[str, str], project: Path, central: Path
+) -> None:
+    git_env = gitops.git_environment(env)
+    _note(project, "One.")
+    sync.push(config, workspace_root=project, env=env)
+    cache = paths.cache_repo_dir(config, env, str(central))
+    _branch_on_central(central, env, MINE)
+    gitops.delete_remote_branch(config, cache, url=str(central), branch=MINE, env=git_env)
+    assert MINE not in _central_branches(central, env)
+    gitops.delete_remote_branch(config, cache, url=str(central), branch=MINE, env=git_env)
+    with pytest.raises(GitError, match="git push failed"):
+        gitops.delete_remote_branch(
+            config, cache, url=str(central.parent / "missing.git"), branch=MINE, env=git_env
+        )
+
+
+class _GitLabRouter:
+    """Answer GitLab API calls by method and path; record what was sent."""
+
+    def __init__(self, open_requests: list[dict[str, object]]) -> None:
+        self.open = open_requests
+        self.sent: list[tuple[str, str, object]] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: int = 0) -> io.BytesIO:
+        del timeout
+        method = request.get_method()
+        path = urllib.parse.urlsplit(request.full_url).path.split("/merge_requests", 1)[1]
+        body = json.loads(request.data) if isinstance(request.data, bytes) else None
+        self.sent.append((method, path, body))
+        answer: object
+        if method == "GET":
+            answer = self.open
+        elif method == "POST" and path == "":
+            answer = {"iid": 9, "web_url": "https://gitlab.example.com/mr/9", **(body or {})}
+            self.open = [*self.open, answer]
+        elif method == "PUT":
+            answer = {"iid": int(path.strip("/")), "state": "closed"}
+        else:
+            answer = {"id": 1}
+        return io.BytesIO(json.dumps(answer).encode("utf-8"))
+
+
+def test_earlier_merge_requests_are_closed_with_a_note(
+    config_file: Path,
+    env: dict[str, str],
+    project: Path,
+    central: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config_with(
+        config_file, env, "gitlab:\n  api_url: https://gitlab.example.com/api/v4\n"
+    )
+    for name in (MINE, THEIRS):
+        _branch_on_central(central, env, name)
+    router = _GitLabRouter(
+        [
+            {"iid": 3, "web_url": "u3", "source_branch": MINE, "target_branch": "main"},
+            {"iid": 4, "web_url": "u4", "source_branch": THEIRS, "target_branch": "main"},
+        ]
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", router)
+    _note(project, "One.")
+    pushed = sync.push(config, workspace_root=project, env={**env, "GITLAB_TOKEN": "glpat-test"})
+    assert pushed.superseded == (MINE,)
+    assert pushed.merge_request == "https://gitlab.example.com/mr/9"
+    writes = [(method, path, body) for method, path, body in router.sent if method != "GET"]
+    note = {"body": "Superseded by https://gitlab.example.com/mr/9"}
+    assert ("POST", "/3/notes", note) in writes
+    assert ("PUT", "/3", {"state_event": "close"}) in writes
+    assert not [path for _, path, _ in writes if path.startswith("/4")]
+    assert _proposals(central, env) == sorted([THEIRS, str(pushed.branch)])
+
+
+def test_a_failed_close_still_deletes_the_branch(
+    config_file: Path,
+    env: dict[str, str],
+    project: Path,
+    central: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _config_with(
+        config_file,
+        env,
+        "gitlab:\n  api_url: https://gitlab.example.com/api/v4\n  auto_merge_request: false\n",
+    )
+    _branch_on_central(central, env, MINE)
+
+    def forbidden(request: urllib.request.Request, timeout: int = 0) -> io.BytesIO:
+        del timeout
+        body = io.BytesIO(b'{"message": "403 Forbidden"}')
+        raise urllib.error.HTTPError(
+            request.full_url, 403, "Forbidden", email.message.Message(), body
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
+    _note(project, "One.")
+    with caplog.at_level("WARNING", logger="steersync.sync"):
+        pushed = sync.push(
+            config, workspace_root=project, env={**env, "GITLAB_TOKEN": "glpat-test"}
+        )
+    assert pushed.status == "pushed"
+    assert pushed.superseded == (MINE,)
+    assert _proposals(central, env) == [pushed.branch]
+    warnings = [r.getMessage() for r in caplog.records if r.name == "steersync.sync"]
+    assert len(warnings) == 1
+    assert "403" in warnings[0]
+    assert "glpat-test" not in caplog.text
+
+
+def test_own_earlier_matches_only_this_user() -> None:
+    config = Config()
+    mine = gitops.build_branch_name(
+        config, project="team/app", user="jdoe", content_hash="3580d539"
+    )
+    current = gitops.build_branch_name(
+        config, project="team/app", user="jdoe", content_hash="2242b349"
+    )
+    other = "kiro-config/team/app/jdoe-corp-example-net-bb86599c"
+    found = sync.own_earlier(config, "team/app", "jdoe", [mine, current, other], current)
+    assert found == (mine,)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "kiro-config/team/app/jdoe-3580D539",
+        "kiro-config/team/app/jdoe-3580d53",
+        "kiro-config/team/app/jdoe-3580d5390",
+        "kiro-config/team/app/jdoes-3580d539",
+        "kiro-config/team/app/xjdoe-3580d539",
+        "kiro-config/team/app/sub/jdoe-3580d539",
+        "kiro-config/team/application/jdoe-3580d539",
+        "kiro-config/team/jdoe-3580d539",
+        "kiro-config/team/app/jdoe-2242b349",
+        "main",
+        "",
+    ],
+)
+def test_own_earlier_rejects_near_misses(name: str) -> None:
+    config = Config()
+    current = "kiro-config/team/app/jdoe-2242b349"
+    assert sync.own_earlier(config, "team/app", "jdoe", [name], current) == ()
+
+
+def test_own_earlier_never_returns_the_default_branch() -> None:
+    config = Config.model_validate(
+        {
+            "branch": {"template": "{project}{user}{hash}"},
+            "remote": {"default_branch": "ab0a1b2c3d"},
+        }
+    )
+    branches = ["ab0a1b2c3d", "ab11111111"]
+    assert sync.own_earlier(config, "a", "b", branches, "ab22222222") == ("ab11111111",)

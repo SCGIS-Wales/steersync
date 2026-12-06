@@ -50,6 +50,10 @@ branch:
   user_from: [os, email, name]
   # Warn when another proposal branch for the same project is still on the remote.
   warn_existing: true
+  # After a successful push, delete your own earlier proposal branches for the same
+  # project: same template, same {user}, another {hash}. Their open merge requests are
+  # closed first with a note when a GitLab token is set. Nobody else's branch is touched.
+  supersede_own: true
 
 # Merge requests through the GitLab API. Everything is optional: push options already
 # open a merge request on GitLab; the API is used to report its URL, to open one when

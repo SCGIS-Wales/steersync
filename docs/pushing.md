@@ -46,10 +46,45 @@ covers every synced file, so two people proposing identical content share one br
 second identical push is reported as `already-proposed`. The template is configurable; it
 must keep `{project}` and `{hash}`.
 
+### A new proposal replaces your earlier ones
+
+Each push with new content gets a new `{hash}` and so a new branch. Your earlier branch for
+the same project is then out of date. After a push succeeds, steersync removes it and says
+so on the same line:
+
+```text
+pushed: pushed 3 change(s) to kiro-config/acme/payments-api/jdoe-7c41d0e2; replaced 1 earlier proposal of yours
+```
+
+A branch is yours only when its name is exactly what this push would produce for this
+project and this `{user}`, with some other hash of `branch.hash_length` hexadecimal
+characters. So these are never touched:
+
+- another person's proposal, such as `kiro-config/acme/payments-api/asmith-3f9a1c2e`;
+- your own proposal under another user spelling, such as `jdoe-corp-example-com-3f9a1c2e`;
+- proposals for other projects or for the global scope;
+- any branch outside the template, and the default branch.
+
+When a GitLab token is set, the open merge request of each earlier branch is closed first
+with the note `Superseded by` and the new merge request URL (or the new branch name). GitLab
+closes a merge request whose source branch is deleted anyway; the note says why. Then the
+branch is deleted. A failure to close or delete is one warning line and never fails the
+push. `steersync push --dry-run` says what would be replaced. In `--json` output the names
+are in `superseded`.
+
+Switch it off to keep every proposal:
+
+```yaml
+branch:
+  supersede_own: false
+```
+
+### Other open proposals
+
 After pushing, steersync counts the other proposal branches of the same project still on
 the remote and says so in one line, so unmerged work is reviewed before more is added
-(`branch.warn_existing`). `steersync status` shows the count and `steersync status -v` lists
-the branch names.
+(`branch.warn_existing`). Branches it has just replaced are not counted. `steersync status`
+shows the count and `steersync status -v` lists the branch names.
 
 Every proposal is one commit whose message is a short Markdown summary, and GitLab shows
 it as the merge request description:

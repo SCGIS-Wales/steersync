@@ -116,16 +116,19 @@ def test_push_warns_about_other_unmerged_proposals(
     assert first.status == "pushed"
     assert first.existing_branches == ()
     _write_steering(project, "a.md", "# A\n\nTwo.\n")
+    other = f"kiro-config/{PROJECT_SLUG}/someoneelse-0a1b2c3d"
+    git("branch", other, "main", cwd=central, env=env)
     second = sync.push(config, workspace_root=project, env=env, dry_run=True)
     assert second.status == "dry-run"
-    assert second.existing_branches == (first.branch,)
+    assert second.existing_branches == (other,)
+    assert second.superseded == (first.branch,)
     pushed = sync.push(config, workspace_root=project, env=env)
-    assert pushed.existing_branches == (first.branch,)
+    assert pushed.existing_branches == (other,)
     again = sync.push(config, workspace_root=project, env=env)
     assert again.status == "already-proposed"
-    assert again.existing_branches == (first.branch,)
+    assert again.existing_branches == (other,)
     status = sync.status(config, workspace_root=project, env=env)
-    assert set(status.proposals) == {first.branch, pushed.branch}
+    assert set(status.proposals) == {other, pushed.branch}
     assert all(name.startswith(f"kiro-config/{PROJECT_SLUG}/") for name in status.proposals)
 
 
@@ -174,6 +177,12 @@ class FakeGitLab:
 
     def __init__(self) -> None:
         self.created: dict[str, gitlab.MergeRequest] = {}
+        self.closed: list[tuple[int, str]] = []
+
+    def close(self, client: gitlab.GitLabClient, iid: int, note: str) -> None:
+        del client
+        self.closed.append((iid, note))
+        self.created = {k: v for k, v in self.created.items() if v.iid != iid}
 
     def ensure(
         self,
@@ -213,6 +222,7 @@ def fake_gitlab(monkeypatch: pytest.MonkeyPatch, env: dict[str, str], tmp_path: 
     fake = FakeGitLab()
     monkeypatch.setattr(gitlab, "ensure_merge_request", fake.ensure)
     monkeypatch.setattr(gitlab, "open_merge_requests", fake.open)
+    monkeypatch.setattr(gitlab, "close_merge_request", fake.close)
     monkeypatch.setenv("GITLAB_TOKEN", "glpat-test")
     env["GITLAB_TOKEN"] = "glpat-test"
     return fake
@@ -246,6 +256,10 @@ def test_push_opens_merge_request_through_api(
     assert again.status == "already-proposed"
     assert again.merge_request == pushed.merge_request
     assert again.merge_request_note == "merge request already open"
+    _write_steering(project, "a.md", "# A\n\nTwo.\n")
+    second = sync.push(gitlab_config, workspace_root=project, env=env)
+    assert second.superseded == (pushed.branch,)
+    assert fake_gitlab.closed == [(1, f"Superseded by {second.merge_request}")]
 
 
 def test_push_without_token_reports_why(
@@ -286,6 +300,10 @@ def test_merge_request_command_and_tool(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    # Keep the first proposal so `mr` has another open merge request to list.
+    settings = tmp_path / "gl.yaml"
+    settings.write_text(settings.read_text() + "branch:\n  supersede_own: false\n")
+    gitlab_config = load_config(env=env, explicit=settings)
     _write_steering(project, "a.md", "# A\n\nOne.\n")
     with pytest.raises(GitLabError, match="not on the central remote"):
         sync.merge_request(gitlab_config, workspace_root=project, env=env)
