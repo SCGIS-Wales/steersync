@@ -159,7 +159,7 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 filterwarnings = ["error"]
-markers = ["benchmark: timing bound for fleet status over many repositories (-m 'not benchmark' skips it)"]
+markers = ["benchmark: a wall clock bound; CI runs these on their own, after the parallel run (-m 'not benchmark' skips them)"]
 
 [tool.coverage.run]
 branch = true

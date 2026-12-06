@@ -179,10 +179,15 @@ jobs:
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Run tests with coverage
-        # One worker per CPU; worksteal evens out the slow git-heavy test files.
+        # One worker per CPU; worksteal evens out the slow git-heavy test files. The
+        # benchmark tests measure wall clock time, so they run next, on their own.
         run: >-
-          uv run pytest -n auto --dist worksteal --cov --cov-report=xml
-          --cov-report=term-missing --junitxml=junit.xml
+          uv run pytest -n auto --dist worksteal -m "not benchmark" --cov
+          --junitxml=junit.xml
+      - name: Run the benchmark tests
+        run: >-
+          uv run pytest -m benchmark --cov --cov-append --cov-report=xml
+          --cov-report=term-missing --junitxml=junit-benchmark.xml
       - name: Per module coverage gates
         run: |
           uv run coverage json -q -o coverage.json
@@ -195,6 +200,7 @@ jobs:
           path: |
             coverage.xml
             junit.xml
+            junit-benchmark.xml
           retention-days: 14
 
   test-lowest:

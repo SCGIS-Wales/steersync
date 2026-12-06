@@ -389,6 +389,7 @@ def test_local_paths_of_central_files(gate: Gate) -> None:
     assert lint_changed(config, {"README.md": b"# x\n"}, {}).findings == ()
 
 
+@pytest.mark.benchmark
 def test_r16_fifty_files_over_a_large_tree_is_fast(gate: Gate, tmp_path: Path) -> None:
     """The whole ``mr:check`` job (the command, every report) for 50 files.
 

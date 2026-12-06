@@ -363,6 +363,7 @@ def test_main_command_git_failure(repo: Path, tmp_path: Path) -> None:
     assert "steersync: error:" in result.output
 
 
+@pytest.mark.benchmark
 def test_r13_a_large_tree_is_fast(
     config: Config, repo: Path, env: dict[str, str], central: Callable[..., str]
 ) -> None:
