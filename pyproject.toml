@@ -35,7 +35,7 @@ dependencies = [
   "python-frontmatter>=1.1,<2",
   "PyYAML>=6.0.3,<7",
   # Pinned exactly: lint --fix calls its fix mode, and the golden tests catch drift on upgrades.
-  "pymarkdownlnt==0.9.42",
+  "pymarkdownlnt==0.9.43",
   # steersync fleet: tables and live progress (works with a preinstalled rich 15) and the
   # full screen application (Textual 8.2 needs rich 14.2 or later).
   "rich>=14.2,<16",
